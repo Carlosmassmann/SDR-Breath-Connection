@@ -1,0 +1,109 @@
+import { env } from "./env";
+import {
+  enableBot,
+  findConversation,
+  insertMessage,
+  recentMessages,
+  setStatus,
+  upsertConversation,
+} from "./db";
+import { runAgent } from "./agent";
+import { sendText, ZapiIncoming } from "./zapi";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const OPT_OUT = /^\s*(parar|pare|sair|cancelar inscri[cç][aã]o|n[aã]o quero (mais )?receber)\s*[.!]*\s*$/i;
+
+/** Mensagem enviada pelo humano direto no celular do número conectado. */
+export async function handleHumanOutbound(p: ZapiIncoming) {
+  if (!p.phone || p.isGroup) return;
+  const text = p.text?.message?.trim();
+  if (!text) return;
+  // Eco das nossas próprias respostas (o Omni DEFAULT não diferencia bot de humano).
+  const prior = await findConversation(p.phone);
+  if (prior) {
+    const last = await recentMessages(prior.id, 8);
+    if (last.some((m) => m.role === "assistant" && (m.content === text || (p.messageId && m.zapi_message_id === p.messageId)))) return;
+  }
+
+  const isIa = /^\/ia\s*$/i.test(text);
+  if (env.mode === "test" && !isIa) {
+    const existing = await findConversation(p.phone);
+    if (!existing?.bot_enabled) return; // modo teste: ignora chats não habilitados
+  }
+  const conv = await upsertConversation(p.phone, p.chatName);
+
+  if (isIa) {
+    await enableBot(conv.id); // /ia também habilita o chat no modo teste
+    return;
+  }
+  if (/^\/humano\s*$/i.test(text)) {
+    await setStatus(conv.id, "human");
+    return;
+  }
+  // Humano respondeu: IA se retira da conversa.
+  await insertMessage(conv.id, "human", text, p.messageId);
+  if (conv.status === "ai") await setStatus(conv.id, "human");
+}
+
+/** Mensagem recebida de um lead/aluno. */
+export async function handleInbound(p: ZapiIncoming) {
+  if (!p.phone || !p.messageId) return;
+
+  if (env.mode === "test") {
+    const incoming = p.text?.message?.trim().toLowerCase();
+    const allowed = env.testPhones.includes(p.phone.replace(/\D/g, ""));
+    const isCode = !!env.activationCode && incoming === env.activationCode;
+    const existing = await findConversation(p.phone);
+    if (!existing?.bot_enabled && !allowed && !isCode) return; // lead real: ignora sem nem gravar
+    if (isCode) {
+      const c = await upsertConversation(p.phone, p.senderName ?? p.chatName);
+      await enableBot(c.id);
+      await sendText(p.phone, "Modo teste ativado para este chat. Pode conversar como se fosse um lead! 🌿", 1);
+      return;
+    }
+    if (allowed && !existing?.bot_enabled) {
+      const c = await upsertConversation(p.phone, p.senderName ?? p.chatName);
+      await enableBot(c.id);
+    }
+  }
+
+  const conv = await upsertConversation(p.phone, p.senderName ?? p.chatName);
+
+  let text = p.text?.message?.trim();
+  if (!text) {
+    if (p.audio) text = "[o contato enviou um áudio]";
+    else if (p.image) text = p.image.caption ? `[imagem] ${p.image.caption}` : "[o contato enviou uma imagem]";
+    else if (p.document) text = "[o contato enviou um documento]";
+    else return;
+  }
+
+  const isNew = await insertMessage(conv.id, "user", text, p.messageId);
+  if (!isNew) return; // retry do webhook
+
+  if (conv.status === "human" || conv.status === "optout") return;
+
+  if (OPT_OUT.test(text)) {
+    await setStatus(conv.id, "optout");
+    await sendText(p.phone, "Tudo bem, não vou mais te enviar mensagens por aqui. Se precisar, é só chamar. 🌿", 2);
+    return;
+  }
+
+  // Áudio/mídia sem texto: pede texto em vez de adivinhar.
+  if (!p.text?.message) {
+    await sendText(p.phone, "Recebi aqui! Consegue me contar por texto o que você precisa? Assim te ajudo mais rápido.", 2);
+    await insertMessage(conv.id, "assistant", "Recebi aqui! Consegue me contar por texto o que você precisa? Assim te ajudo mais rápido.");
+    return;
+  }
+
+  // Debounce: espera o lead terminar de digitar várias mensagens seguidas.
+  await sleep(env.debounceMs);
+  const latest = (await recentMessages(conv.id, 1))[0];
+  if (!latest || latest.zapi_message_id !== p.messageId) return; // outra mensagem chegou depois (ou já respondemos)
+
+  // Rechecar status (humano pode ter assumido durante a espera).
+  const fresh = await upsertConversation(p.phone);
+  if (fresh.status !== "ai") return;
+
+  await runAgent(fresh);
+}

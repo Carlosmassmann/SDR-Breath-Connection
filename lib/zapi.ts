@@ -1,0 +1,120 @@
+import { createHmac, timingSafeEqual } from "crypto";
+import { env } from "./env";
+
+/** Formato interno normalizado das mensagens vindas do webhook. */
+export type ZapiIncoming = {
+  messageId?: string;
+  phone?: string;
+  fromMe?: boolean;
+  fromApi?: boolean; // só existe no formato Z_API
+  isGroup?: boolean;
+  senderName?: string;
+  chatName?: string;
+  text?: { message?: string };
+  audio?: { audioUrl?: string };
+  image?: { imageUrl?: string; caption?: string };
+  document?: { documentUrl?: string };
+};
+
+const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+
+/**
+ * Aceita os dois formatos de webhook do Omni:
+ *  - DEFAULT: { messageEventType, message: { sender, recipient, metadata.from_me, contents[] } }
+ *  - Z_API:   { type: "ReceivedCallback", phone, fromMe, text.message, ... }
+ * Retorna null se o evento não é uma mensagem recebida/enviada.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function normalizeWebhook(raw: any, idempotencyKey?: string | null): ZapiIncoming | null {
+  if (!raw || typeof raw !== "object") return null;
+
+  // Formato Z_API (clássico)
+  if (raw.type === "ReceivedCallback") {
+    if (raw.isGroup || raw.isNewsletter || raw.broadcast) return null;
+    return {
+      messageId: raw.messageId,
+      phone: digits(raw.phone),
+      fromMe: !!raw.fromMe,
+      fromApi: !!raw.fromApi,
+      senderName: raw.senderName,
+      chatName: raw.chatName,
+      text: raw.text,
+      audio: raw.audio,
+      image: raw.image,
+      document: raw.document,
+    };
+  }
+
+  // Formato DEFAULT do Omni
+  const evt = raw.messageEventType;
+  const m = raw.message;
+  // O Omni às vezes manda só { message: {...} }, sem messageEventType.
+  if (!m || typeof m !== "object") return null;
+  if (evt && !/MESSAGE_RECEIVED/.test(String(evt))) return null;
+  const ext = Array.isArray(m.contents) ? m.contents[0]?.external_information : undefined;
+  if (ext?.is_status_reply) return null;
+
+  const fromMe = !!(m.metadata?.from_me ?? m.metadata?.fromMe ?? ext?.from_me);
+  const other = fromMe ? m.recipient : m.sender;
+  const phone = digits(other?.identifier);
+  if (!phone || String(other?.identifier ?? "").includes("@g.us")) return null; // grupo
+
+  const first = Array.isArray(m.contents) ? m.contents[0] : undefined;
+  const out: ZapiIncoming = {
+    messageId: m._id ?? m.id ?? m.message_id ?? m.messageId ?? first?.id ?? idempotencyKey ?? undefined,
+    phone,
+    fromMe,
+    fromApi: !!m.metadata?.from_api,
+    senderName: m.sender?.name,
+    chatName: other?.name,
+  };
+  const type = String(first?.type ?? "").toUpperCase();
+  if (typeof first?.message === "string") out.text = { message: first.message };
+  else if (type.includes("AUDIO")) out.audio = { audioUrl: first?.url };
+  else if (type.includes("IMAGE")) out.image = { imageUrl: first?.url, caption: first?.caption };
+  else if (type.includes("DOC")) out.document = { documentUrl: first?.url };
+  return out;
+}
+
+/** Verifica x-webhook-signature (HMAC-SHA256). Só é chamada se OMNI_WEBHOOK_SECRET existir. */
+export function verifySignature(rawBody: string, signature: string | null, idempotencyKey: string | null) {
+  if (!signature || !idempotencyKey) return false;
+  const t = /t=(\d+)/.exec(signature)?.[1];
+  const v1 = /v1=([0-9a-f]+)/i.exec(signature)?.[1];
+  if (!t || !v1) return false;
+  if (Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
+  const parts = idempotencyKey.split(":");
+  const offset = parts.pop() ?? "";
+  const partition = parts.pop() ?? "";
+  const topic = parts.join(":");
+  const signed = [t, topic, partition, offset, rawBody].join("\n");
+  const expected = createHmac("sha256", env.omniWebhookSecret).update(signed).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(v1);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Envia texto pelo Omni. Retorna o messageId (se a API devolver). */
+export async function sendText(phone: string, message: string, delayTyping = 2): Promise<string | undefined> {
+  // O Omni não documenta "digitando..."; simulamos com uma pausa curta.
+  await sleep(Math.min(delayTyping, 8) * 1000);
+  const res = await fetch(`https://api.omni.z-api.io/v1/channels/${env.omniChannelId}/messages`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${env.omniSecretKey}`,
+    },
+    body: JSON.stringify({
+      recipient: { identifier: phone },
+      content: { type: "TEXT", body: { message } },
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Omni send falhou (${res.status}): ${body}`);
+  }
+  const data = (await res.json().catch(() => ({}))) as { messageId?: string };
+  return data.messageId;
+}

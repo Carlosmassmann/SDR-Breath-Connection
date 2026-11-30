@@ -1,0 +1,56 @@
+-- Painel da equipe: rode no SQL Editor do Supabase (depois do schema.sql).
+-- Pode rodar mais de uma vez sem problema.
+
+-- 1) LEADS: campos extras na tabela de conversas
+alter table conversations add column if not exists email text;
+alter table conversations add column if not exists city text;
+alter table conversations add column if not exists interested_in text;   -- evento/formação de interesse
+alter table conversations add column if not exists updated_at timestamptz default now();
+
+-- 2) EVENTOS E FORMAÇÕES
+create table if not exists offerings (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null default 'evento' check (kind in ('evento','formacao','curso','retiro')),
+  title text not null,
+  status text not null default 'rascunho'
+    check (status in ('rascunho','em_breve','aberto','esgotado','encerrado')),
+  modality text not null default 'presencial' check (modality in ('presencial','online','hibrido')),
+  start_date date,
+  end_date date,
+  schedule text,          -- horários / programação resumida
+  location text,          -- local (ex.: Mevlana Garden)
+  city text,              -- cidade/UF
+  price numeric(10,2),    -- valor à vista
+  price_notes text,       -- parcelamento, lote, o que está incluso no valor
+  total_spots integer,
+  spots_left integer,
+  purchase_url text,
+  description text,       -- o que é, para quem é, o que inclui
+  ai_notes text,          -- instruções específicas para a IA sobre esta oferta
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create index if not exists offerings_status_idx on offerings (status, start_date);
+
+-- 3) ACERVO (o que a IA estuda)
+create table if not exists knowledge_docs (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  category text not null default 'outro'
+    check (category in ('tom_de_voz','marca','produto','evento','formacao','transcricao','objecoes','faq','regras','outro')),
+  offering_id uuid references offerings(id) on delete set null,
+  content text not null default '',
+  active boolean not null default true,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create index if not exists knowledge_docs_cat_idx on knowledge_docs (category, active);
+
+-- Acesso só pelo backend (service role). RLS ligado e sem policies.
+alter table offerings enable row level security;
+alter table knowledge_docs enable row level security;
+
+grant usage on schema public to service_role;
+grant select, insert, update, delete on table
+  public.conversations, public.messages, public.offerings, public.knowledge_docs
+  to service_role;

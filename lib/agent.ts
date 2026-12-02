@@ -41,7 +41,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: "transfer_to_human",
     description:
-      "Passa a conversa para a equipe humana e pausa a IA nesta conversa. Use quando faltar informação, houver tema de saúde, pedido de humano, problema de acesso/cobrança/reembolso, ou lead pronto para fechar.",
+      "Passa a conversa para a equipe humana e pausa a IA nesta conversa. Use quando houver tema de saúde, pedido de humano, irritação, ou problema de acesso/cobrança/reembolso. Para dúvida sem resposta use check_with_team; para fechamento use send_to_finance.",
     input_schema: {
       type: "object",
       properties: {
@@ -52,6 +52,35 @@ const TOOLS: Anthropic.Tool[] = [
         },
       },
       required: ["reason", "summary"],
+    },
+  },
+  {
+    name: "check_with_team",
+    description:
+      "Avisa a equipe de uma pergunta que você não sabe responder (informação fora da base, marcada [PREENCHER]/[CONFIRMAR], ou caso específico). NÃO pausa a conversa: depois, diga ao cliente que vai verificar essa informação e já retorna, e siga ajudando no que souber.",
+    input_schema: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "A pergunta exata do cliente" },
+        context: { type: "string", description: "Contexto curto: quem é e em que ponto está a conversa" },
+      },
+      required: ["question", "context"],
+    },
+  },
+  {
+    name: "send_to_finance",
+    description:
+      "Use quando a pessoa DECIDIU participar/comprar (disse que quer se inscrever, fechar, pagar, garantir a vaga). Encaminha para o setor financeiro e pausa a IA nesta conversa. Depois, envie o formulário de inscrição (se houver na agenda) e avise que o financeiro vai continuar com ela para o pagamento.",
+    input_schema: {
+      type: "object",
+      properties: {
+        offering: { type: "string", description: "Evento/formação/retiro que a pessoa quer fechar (nome exato da agenda)" },
+        summary: {
+          type: "string",
+          description: "Resumo para o financeiro: nome, cidade, quantas pessoas, forma de pagamento que comentou, dúvidas pendentes",
+        },
+      },
+      required: ["offering", "summary"],
     },
   },
 ];
@@ -87,6 +116,12 @@ async function notifyHuman(conv: Conversation, reason: string, summary: string) 
   await sendText(env.handoffPhone, msg, 1);
 }
 
+async function notifyTeam(phone: string, conv: Conversation, title: string, body: string, footer: string) {
+  if (!phone) return;
+  const who = conv.name ? `${conv.name} (${conv.phone})` : conv.phone;
+  await sendText(phone, `${title}\nContato: ${who}\n\n${body}\n\n${footer}`, 1);
+}
+
 /** Une pedaços de texto; se um pedaço terminou no meio da frase, continua na mesma linha. */
 function joinChunks(chunks: string[]) {
   let out = "";
@@ -98,6 +133,18 @@ function joinChunks(chunks: string[]) {
     else out += " " + c;
   }
   return out.trim();
+}
+
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Às vezes a IA escreve, chama uma ferramenta e reescreve o mesmo texto: evita mandar duas vezes. */
+function addChunk(chunks: string[], text: string) {
+  const n = flat(text);
+  if (!n) return;
+  const cur = flat(joinChunks(chunks));
+  if (cur.includes(n)) return; // repetição
+  if (cur && n.startsWith(cur)) chunks.length = 0; // reescreveu e completou: fica a versão nova
+  chunks.push(text);
 }
 
 export async function runAgent(conv: Conversation): Promise<void> {
@@ -126,7 +173,7 @@ export async function runAgent(conv: Conversation): Promise<void> {
     });
     if (res.stop_reason === "max_tokens") console.warn("runAgent: resposta atingiu max_tokens", res.usage);
 
-    for (const b of res.content) if (b.type === "text" && b.text.trim()) chunks.push(b.text);
+    for (const b of res.content) if (b.type === "text") addChunk(chunks, b.text);
 
     if (res.stop_reason !== "tool_use") break;
 
@@ -154,6 +201,32 @@ export async function runAgent(conv: Conversation): Promise<void> {
           await updateConversation(conv.id, { notes: `${input.reason} | ${input.summary}` });
           await notifyHuman(conv, input.reason, input.summary);
           result = "Conversa transferida. Avise o cliente que a equipe vai continuar.";
+        } else if (block.name === "check_with_team") {
+          const note = `Verificar: ${input.question}`;
+          await updateConversation(conv.id, { notes: [conv.notes, note].filter(Boolean).join("\n") });
+          await notifyTeam(
+            env.handoffPhone,
+            conv,
+            "❓ *Dúvida para verificar*",
+            `Pergunta: ${input.question}\n${input.context}`,
+            "A Sara disse que vai verificar. Responda direto no chat dessa pessoa (a IA pausa quando vocês respondem; para devolver, envie /ia).",
+          );
+          result = "Equipe avisada. Diga que vai verificar essa informação e já retorna, e continue ajudando no resto.";
+        } else if (block.name === "send_to_finance") {
+          await setStatus(conv.id, "human");
+          await updateConversation(conv.id, {
+            stage: "pronto_para_comprar",
+            ...(input.offering ? { interested_in: input.offering } : {}),
+            notes: [conv.notes, `Fechamento (${input.offering}): ${input.summary}`].filter(Boolean).join("\n"),
+          });
+          await notifyTeam(
+            env.financePhone,
+            conv,
+            "💰 *Fechamento: lead decidiu participar*",
+            `Quer: ${input.offering}\n${input.summary}`,
+            "A IA enviou o formulário e está pausada nessa conversa. Continuem com o pagamento direto no chat dessa pessoa.",
+          );
+          result = "Encaminhado ao financeiro e IA pausada. Envie o formulário de inscrição (link da agenda, se houver) e avise com carinho que o financeiro vai seguir com ela para o pagamento.";
         } else {
           result = "ferramenta desconhecida";
         }

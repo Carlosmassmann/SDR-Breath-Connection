@@ -18,6 +18,8 @@ export const env = {
   get supabaseUrl() { return required("SUPABASE_URL"); },
   get supabaseKey() { return required("SUPABASE_SERVICE_ROLE_KEY"); },
   get handoffPhone() { return process.env.HANDOFF_PHONE || ""; },
+  // WhatsApp do financeiro (fechamentos). Vazio = usa o HANDOFF_PHONE.
+  get financePhone() { return process.env.FINANCE_PHONE || process.env.HANDOFF_PHONE || ""; },
   // "test": só responde chats habilitados (TEST_PHONES, código de ativação ou /ia). "live": responde todos.
   get mode() { return process.env.SDR_MODE === "live" ? "live" : "test"; },
   // Inclui as duas formas de celular BR (com e sem o nono dígito), pois o WhatsApp às vezes manda sem o 9.

@@ -135,7 +135,7 @@ export function offeringToText(o: Offering) {
   else if (o.spots_left != null) {
     lines.push(`- Vagas restantes: ${o.spots_left}${o.total_spots ? ` de ${o.total_spots}` : ""}`);
   }
-  lines.push(o.purchase_url ? `- Link de inscrição/compra: ${o.purchase_url}` : "- Link de inscrição: não há; para inscrever, transfira para humano");
+  lines.push(o.purchase_url ? `- Formulário de inscrição (envie SÓ quando a pessoa decidir participar): ${o.purchase_url}` : "- Formulário de inscrição: não há; quando a pessoa decidir participar, use send_to_finance");
   if (o.description) lines.push(`- Descrição: ${o.description}`);
   if (o.ai_notes) lines.push(`- Orientações da equipe: ${o.ai_notes}`);
   return lines.join("\n");

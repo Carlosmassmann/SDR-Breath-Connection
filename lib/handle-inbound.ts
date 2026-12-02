@@ -67,6 +67,13 @@ export async function handleInbound(p: ZapiIncoming) {
       return;
     }
     if (env.trafficAutoreply && adHit && !c.bot_enabled) await enableBot(c.id);
+    // Lead do anúncio capturado antes da ativação (sem bot_enabled): segue com a equipe.
+    // Só salva a mensagem; a IA atende apenas quem chegar pelo anúncio depois de ativar.
+    if (env.trafficAutoreply && !adHit && !c.bot_enabled && !isTester) {
+      const t = p.text?.message?.trim();
+      if (t) await insertMessage(c.id, "user", t, p.messageId);
+      return;
+    }
   }
 
   if (env.mode === "test") {

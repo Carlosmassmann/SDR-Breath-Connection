@@ -17,13 +17,17 @@ const norm = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/**
- * Mensagem pronta do anúncio: "Olá! Gostaria de mais informações sobre o Retiro!".
- * Tolera acento, pontuação e maiúsculas, e pequenas variações no começo.
- */
+/** Mensagens prontas dos anúncios do Retiro (já normalizadas: sem acento/pontuação, minúsculas). */
+const RETIRO_AD_PHRASES = [
+  "gostaria de mais informacoes sobre o retiro", // "Olá! Gostaria de mais informações sobre o Retiro!"
+  "posso ter mais informacoes sobre isso", // "Olá! Posso ter mais informações sobre isso?" (padrão do Meta)
+];
+
+/** Mensagem pronta do anúncio. Tolera acento, pontuação e maiúsculas, e pequenas variações no começo. */
 export function isRetiroAdMessage(text: string | undefined | null) {
   if (!text) return false;
-  return norm(text).includes("gostaria de mais informacoes sobre o retiro");
+  const t = norm(text);
+  return RETIRO_AD_PHRASES.some((p) => t.includes(p));
 }
 
 /** Primeiro contato que fala claramente do Retiro (ex.: "Informações sobre o retiro de Réveillon"). */

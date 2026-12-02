@@ -87,6 +87,19 @@ async function notifyHuman(conv: Conversation, reason: string, summary: string) 
   await sendText(env.handoffPhone, msg, 1);
 }
 
+/** Une pedaços de texto; se um pedaço terminou no meio da frase, continua na mesma linha. */
+function joinChunks(chunks: string[]) {
+  let out = "";
+  for (const raw of chunks) {
+    const c = raw.trim();
+    if (!c) continue;
+    if (!out) out = c;
+    else if (/[.!?…:)\]"'\p{Extended_Pictographic}]$/u.test(out)) out += "\n\n" + c;
+    else out += " " + c;
+  }
+  return out.trim();
+}
+
 export async function runAgent(conv: Conversation): Promise<void> {
   const history = await recentMessages(conv.id, 30);
   const messages = toAnthropicMessages(history);
@@ -94,19 +107,20 @@ export async function runAgent(conv: Conversation): Promise<void> {
 
   const anthropic = client();
   const system = await systemBlocks();
-  let replyText = "";
+  // Junta o texto de todas as voltas: a IA às vezes começa a frase, chama uma ferramenta
+  // e termina depois. Antes só a última volta era enviada e a frase saía cortada.
+  const chunks: string[] = [];
 
   for (let i = 0; i < 4; i++) {
     const res = await anthropic.messages.create({
       model: env.model,
-      max_tokens: 600,
+      max_tokens: 1000,
       system,
       tools: TOOLS,
       messages,
     });
 
-    const texts = res.content.filter((b): b is Anthropic.TextBlock => b.type === "text");
-    if (texts.length) replyText = texts.map((t) => t.text).join("\n").trim();
+    for (const b of res.content) if (b.type === "text" && b.text.trim()) chunks.push(b.text);
 
     if (res.stop_reason !== "tool_use") break;
 
@@ -146,10 +160,12 @@ export async function runAgent(conv: Conversation): Promise<void> {
     messages.push({ role: "user", content: results });
   }
 
+  const replyText = joinChunks(chunks);
   if (!replyText) return;
 
-  // Quebra em até 3 mensagens para ficar natural no WhatsApp.
-  const parts = replyText.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).slice(0, 3);
+  // Quebra em até 3 mensagens para ficar natural no WhatsApp (o excedente vai junto da última).
+  let parts = replyText.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length > 3) parts = [...parts.slice(0, 2), parts.slice(2).join("\n\n")];
   for (const part of parts) {
     const delay = Math.min(10, Math.max(2, Math.round(part.length / 40)));
     const sentId = await sendText(conv.phone, part, delay);

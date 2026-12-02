@@ -98,8 +98,28 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Envia texto pelo Omni. Retorna o messageId (se a API devolver). */
 export async function sendText(phone: string, message: string, delayTyping = 2): Promise<string | undefined> {
-  // O Omni não documenta "digitando..."; simulamos com uma pausa curta.
-  await sleep(Math.min(delayTyping, 8) * 1000);
+  const typing = Math.max(1, Math.min(15, Math.round(delayTyping)));
+
+  // Com o token do canal: rota de compatibilidade Z-API, que mostra "digitando..." de verdade.
+  if (env.omniChannelToken) {
+    const res = await fetch(
+      `https://zapi.omni.z-api.io/channels/${env.omniChannelId}/token/${env.omniChannelToken}/send-text`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.omniSecretKey}` },
+        body: JSON.stringify({ phone, message, delayTyping: typing }),
+      },
+    );
+    if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { messageId?: string; id?: string };
+      return data.messageId ?? data.id;
+    }
+    const body = await res.text().catch(() => "");
+    console.error(`Omni send-text (Z-API) falhou (${res.status}): ${body}. Usando a rota padrão.`);
+  }
+
+  // Rota padrão do Omni: não tem "digitando..."; simulamos com uma pausa curta.
+  await sleep(Math.min(typing, 8) * 1000);
   const res = await fetch(`https://api.omni.z-api.io/v1/channels/${env.omniChannelId}/messages`, {
     method: "POST",
     headers: {

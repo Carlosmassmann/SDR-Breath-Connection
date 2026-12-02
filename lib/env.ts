@@ -8,6 +8,8 @@ export const env = {
   // Z-API Omni (painel: conexão > Details > Channel ID; Secret Key em Segurança)
   get omniChannelId() { return required("OMNI_CHANNEL_ID"); },
   get omniSecretKey() { return required("OMNI_SECRET_KEY"); },
+  // Opcional: token do canal (rota de compatibilidade Z-API). Com ele, o envio mostra "digitando...".
+  get omniChannelToken() { return process.env.OMNI_CHANNEL_TOKEN || ""; },
   // Opcional: segredo de assinatura HMAC do webhook (aparece uma vez ao criar o webhook com signing)
   get omniWebhookSecret() { return process.env.OMNI_WEBHOOK_SECRET || ""; },
   get webhookSecret() { return required("WEBHOOK_SECRET"); },

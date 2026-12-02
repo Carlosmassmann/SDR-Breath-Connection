@@ -138,3 +138,29 @@ export async function sendText(phone: string, message: string, delayTyping = 2):
   const data = (await res.json().catch(() => ({}))) as { messageId?: string };
   return data.messageId;
 }
+
+/** Envia um documento (PDF) por URL pública pelo Omni. Retorna o messageId. */
+export async function sendDocument(
+  phone: string,
+  url: string,
+  fileName: string,
+  caption?: string,
+): Promise<string | undefined> {
+  const m = /^(.*?)(?:\.([a-z0-9]{2,5}))?$/i.exec(fileName.trim()) ?? [];
+  const name = (m[1] || "documento").trim();
+  const extension = (m[2] || "pdf").toLowerCase();
+  const res = await fetch(`https://api.omni.z-api.io/v1/channels/${env.omniChannelId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.omniSecretKey}` },
+    body: JSON.stringify({
+      recipient: { identifier: phone },
+      content: { type: "DOCUMENT", attachments: [{ url, name, extension, ...(caption ? { caption } : {}) }] },
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Omni send document falhou (${res.status}): ${body}`);
+  }
+  const data = (await res.json().catch(() => ({}))) as { messageId?: string };
+  return data.messageId;
+}

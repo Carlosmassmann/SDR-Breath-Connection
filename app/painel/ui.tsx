@@ -3,6 +3,8 @@
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { useFormStatus } from "react-dom";
+import { useState } from "react";
+import { createPdfUploadUrl } from "./actions";
 
 export function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
   const path = usePathname();
@@ -63,5 +65,49 @@ export function CharCount({ targetId }: { targetId: string }) {
         ta.oninput = upd;
       }}
     />
+  );
+}
+
+/** Upload de PDF direto para o Storage do Supabase; preenche os campos ocultos do formulário. */
+export function PdfUpload({ url, name }: { url?: string | null; name?: string | null }) {
+  const [cur, setCur] = useState({ url: url ?? "", name: name ?? "" });
+  const [status, setStatus] = useState("");
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type && file.type !== "application/pdf") return setStatus("Envie um arquivo PDF.");
+    if (file.size > 50 * 1024 * 1024) return setStatus("O PDF passa de 50 MB.");
+    setStatus(`Enviando ${(file.size / 1024 / 1024).toFixed(1)} MB…`);
+    try {
+      const { signedUrl, publicUrl } = await createPdfUploadUrl(file.name);
+      const form = new FormData();
+      form.append("cacheControl", "3600");
+      form.append("", file);
+      const res = await fetch(signedUrl, { method: "PUT", body: form, headers: { "x-upsert": "false" } });
+      if (!res.ok) throw new Error(await res.text());
+      setCur({ url: publicUrl, name: file.name });
+      setStatus("PDF enviado. Clique em Salvar para confirmar.");
+    } catch (err) {
+      setStatus(`Erro no envio: ${(err as Error).message.slice(0, 200)}`);
+    }
+  }
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <input type="hidden" name="welcome_pdf_url" value={cur.url} />
+      <input type="hidden" name="welcome_pdf_name" value={cur.name} />
+      {cur.url ? (
+        <div className="row">
+          <span className="badge green">PDF</span>
+          <a href={cur.url} target="_blank" rel="noreferrer">{cur.name || "ver PDF"}</a>
+          <button type="button" className="btn small ghost" onClick={() => { setCur({ url: "", name: "" }); setStatus("PDF removido. Clique em Salvar para confirmar."); }}>
+            Remover
+          </button>
+        </div>
+      ) : (
+        <span className="muted small">Nenhum PDF.</span>
+      )}
+      <input type="file" accept="application/pdf,.pdf" onChange={onFile} />
+      {status && <span className="small muted">{status}</span>}
+    </div>
   );
 }

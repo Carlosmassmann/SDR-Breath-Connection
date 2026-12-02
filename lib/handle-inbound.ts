@@ -9,7 +9,8 @@ import {
 } from "./db";
 import { runAgent } from "./agent";
 import { sendText, ZapiIncoming } from "./zapi";
-import { isRetiroAdMessage, RETIRO_AD_SOURCE, tagRetiroAdLead } from "./traffic";
+import { isRetiroAdMessage, mentionsRetiro, RETIRO_AD_SOURCE, tagRetiroAdLead } from "./traffic";
+import { sendRetiroWelcome } from "./welcome";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -53,9 +54,10 @@ export async function handleInbound(p: ZapiIncoming) {
 
   // Leads do anúncio do Retiro: sempre entram no CRM. Enquanto TRAFFIC_AUTOREPLY não estiver
   // ligado, a IA não responde: só salva as mensagens (números de teste seguem o fluxo normal).
-  const adHit = isRetiroAdMessage(p.text?.message);
   const isTester = env.testPhones.includes(p.phone.replace(/\D/g, ""));
   const known = await findConversation(p.phone);
+  // Frase do anúncio a qualquer momento, ou primeiro contato que fala do retiro/réveillon.
+  const adHit = isRetiroAdMessage(p.text?.message) || (!known && mentionsRetiro(p.text?.message));
   if (adHit || known?.source === RETIRO_AD_SOURCE) {
     const c = known ?? (await upsertConversation(p.phone, p.senderName ?? p.chatName));
     if (adHit) await tagRetiroAdLead(c);
@@ -67,6 +69,27 @@ export async function handleInbound(p: ZapiIncoming) {
       return;
     }
     if (env.trafficAutoreply && adHit && !c.bot_enabled) await enableBot(c.id);
+
+    // Boas-vindas do anúncio (texto + PDF) no primeiro contato. Números de teste recebem
+    // sempre que mandarem a frase, para poder testar.
+    if (adHit) {
+      const history = await recentMessages(c.id, 5);
+      const firstContact = !history.some((m) => m.role !== "user");
+      if (firstContact || isTester) {
+        const t = p.text?.message?.trim() || "[mensagem do anúncio]";
+        if (!(await insertMessage(c.id, "user", t, p.messageId))) return; // retry do webhook
+        await sleep(env.debounceMs); // deixa a pessoa terminar de escrever
+        const fresh = await upsertConversation(p.phone);
+        if (fresh.status !== "ai") return;
+        if (await sendRetiroWelcome(fresh, p.phone, p.senderName ?? p.chatName)) {
+          if (!fresh.bot_enabled) await enableBot(fresh.id);
+          return;
+        }
+        // Sem retiro cadastrado: segue o fluxo normal (a IA responde).
+        await runAgent(fresh);
+        return;
+      }
+    }
     // Lead do anúncio capturado antes da ativação (sem bot_enabled): segue com a equipe.
     // Só salva a mensagem; a IA atende apenas quem chegar pelo anúncio depois de ativar.
     if (env.trafficAutoreply && !adHit && !c.bot_enabled && !isTester) {

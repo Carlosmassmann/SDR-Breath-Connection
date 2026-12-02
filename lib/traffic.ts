@@ -26,6 +26,13 @@ export function isRetiroAdMessage(text: string | undefined | null) {
   return norm(text).includes("gostaria de mais informacoes sobre o retiro");
 }
 
+/** Primeiro contato que fala claramente do Retiro (ex.: "Informações sobre o retiro de Réveillon"). */
+export function mentionsRetiro(text: string | undefined | null) {
+  if (!text) return false;
+  const t = norm(text);
+  return /\bretiro\b/.test(t) || /\breveillon\b/.test(t);
+}
+
 /** Marca o lead como vindo do tráfego do Retiro, sem sobrescrever o que já foi preenchido. */
 export async function tagRetiroAdLead(conv: Conversation) {
   const patch: Record<string, string> = { source: RETIRO_AD_SOURCE };

@@ -86,8 +86,29 @@ function offeringFromForm(f: FormData) {
     purchase_url: str(f, "purchase_url"),
     description: str(f, "description"),
     ai_notes: str(f, "ai_notes"),
+    welcome_message: str(f, "welcome_message"),
+    welcome_pdf_url: str(f, "welcome_pdf_url"),
+    welcome_pdf_name: str(f, "welcome_pdf_name"),
     updated_at: new Date().toISOString(),
   };
+}
+
+/** URL assinada para o navegador subir o PDF direto no Storage (sem passar pelo limite da Vercel). */
+export async function createPdfUploadUrl(fileName: string) {
+  await requireAuth();
+  const base = fileName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\.pdf$/i, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .toLowerCase()
+    .slice(0, 60) || "material";
+  const path = `ofertas/${Date.now()}-${base}.pdf`;
+  const bucket = db().storage.from("materiais");
+  const { data, error } = await bucket.createSignedUploadUrl(path);
+  if (error || !data) throw new Error(error?.message ?? "Falha ao preparar upload");
+  return { signedUrl: data.signedUrl, publicUrl: bucket.getPublicUrl(path).data.publicUrl };
 }
 
 export async function saveOffering(id: string | null, f: FormData) {

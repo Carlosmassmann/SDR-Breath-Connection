@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { MODALITIES, Offering, OFFERING_KINDS, OFFERING_STATUS } from "@/lib/catalog";
 import { deleteOffering, saveOffering } from "../actions";
-import { ConfirmButton, SubmitButton } from "../ui";
+import { ConfirmButton, PdfUpload, SubmitButton } from "../ui";
+import { DEFAULT_WELCOME, WELCOME_VARS } from "@/lib/welcome";
 
 export function OfferingForm({ o }: { o?: Offering }) {
   const save = saveOffering.bind(null, o?.id ?? null);
@@ -62,6 +63,24 @@ export function OfferingForm({ o }: { o?: Offering }) {
           <h2>Para a IA</h2>
           <label>Descrição<span className="hint">O que é, para quem é, o que a pessoa vive lá. Material longo (transcrições) vai no Acervo.</span><textarea name="description" rows={5} defaultValue={o?.description ?? ""} /></label>
           <label>Orientações para a IA<span className="hint">Ex.: &quot;Sempre qualificar e passar para humano fechar&quot;, &quot;Não oferecer para quem nunca praticou&quot;</span><textarea name="ai_notes" rows={3} defaultValue={o?.ai_notes ?? ""} /></label>
+        </div>
+
+        <div className="card stack">
+          <h2>Boas-vindas do anúncio</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Enviada automaticamente a quem chega pelo anúncio (só para Retiro). Cada bloco separado por linha em branco vira uma mensagem.
+            Depois do texto, vai o PDF.
+          </p>
+          <label>
+            Mensagem
+            <span className="hint">Variáveis: {WELCOME_VARS}. Deixe vazio para usar o modelo padrão.</span>
+            <textarea name="welcome_message" rows={7} defaultValue={o?.welcome_message ?? ""} placeholder={DEFAULT_WELCOME} />
+          </label>
+          <label>
+            PDF com as informações
+            <span className="hint">Até 50 MB.</span>
+          </label>
+          <PdfUpload url={o?.welcome_pdf_url} name={o?.welcome_pdf_name} />
         </div>
 
         <div className="row">

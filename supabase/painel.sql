@@ -31,6 +31,11 @@ create table if not exists offerings (
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
+-- Boas-vindas automáticas para leads do anúncio (texto + PDF)
+alter table offerings add column if not exists welcome_message text;
+alter table offerings add column if not exists welcome_pdf_url text;
+alter table offerings add column if not exists welcome_pdf_name text;
+
 create index if not exists offerings_status_idx on offerings (status, start_date);
 
 -- 3) ACERVO (o que a IA estuda)

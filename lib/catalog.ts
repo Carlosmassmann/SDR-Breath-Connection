@@ -37,6 +37,9 @@ export type Offering = {
   purchase_url: string | null;
   description: string | null;
   ai_notes: string | null;
+  welcome_message?: string | null;
+  welcome_pdf_url?: string | null;
+  welcome_pdf_name?: string | null;
   created_at: string;
   updated_at: string;
 };

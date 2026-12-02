@@ -26,6 +26,7 @@ export type Conversation = {
   email?: string | null;
   city?: string | null;
   interested_in?: string | null;
+  source?: string | null;
   last_message_at?: string | null;
   created_at?: string | null;
 };

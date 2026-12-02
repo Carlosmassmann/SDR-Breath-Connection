@@ -9,6 +9,7 @@ import {
 } from "./db";
 import { runAgent } from "./agent";
 import { sendText, ZapiIncoming } from "./zapi";
+import { isRetiroAdMessage, RETIRO_AD_SOURCE, tagRetiroAdLead } from "./traffic";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -49,6 +50,24 @@ export async function handleHumanOutbound(p: ZapiIncoming) {
 /** Mensagem recebida de um lead/aluno. */
 export async function handleInbound(p: ZapiIncoming) {
   if (!p.phone || !p.messageId) return;
+
+  // Leads do anúncio do Retiro: sempre entram no CRM. Enquanto TRAFFIC_AUTOREPLY não estiver
+  // ligado, a IA não responde: só salva as mensagens (números de teste seguem o fluxo normal).
+  const adHit = isRetiroAdMessage(p.text?.message);
+  const isTester = env.testPhones.includes(p.phone.replace(/\D/g, ""));
+  const known = await findConversation(p.phone);
+  if (adHit || known?.source === RETIRO_AD_SOURCE) {
+    const c = known ?? (await upsertConversation(p.phone, p.senderName ?? p.chatName));
+    if (adHit) await tagRetiroAdLead(c);
+    if (!env.trafficAutoreply && !isTester) {
+      const t =
+        p.text?.message?.trim() ||
+        (p.audio ? "[o contato enviou um áudio]" : p.image ? "[o contato enviou uma imagem]" : p.document ? "[o contato enviou um documento]" : "");
+      if (t) await insertMessage(c.id, "user", t, p.messageId);
+      return;
+    }
+    if (env.trafficAutoreply && adHit && !c.bot_enabled) await enableBot(c.id);
+  }
 
   if (env.mode === "test") {
     const incoming = p.text?.message?.trim().toLowerCase();

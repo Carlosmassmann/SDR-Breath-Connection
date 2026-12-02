@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { db, Conversation, StoredMessage } from "@/lib/db";
 import { listOfferings } from "@/lib/catalog";
 import { fmtDateTime, fmtPhone, INTERESTS, label, LEAD_STATUS, STAGES } from "@/lib/labels";
+import { SOURCES } from "@/lib/traffic";
 import { setLeadStatus, updateLead } from "../../actions";
 import { SubmitButton } from "../../ui";
 
@@ -47,6 +48,12 @@ export default async function LeadPage({
             <a href={`https://wa.me/${c.phone}`} target="_blank" rel="noreferrer">{fmtPhone(c.phone)}</a>
             <span>·</span>
             <span>Primeiro contato {fmtDateTime(c.created_at)}</span>
+            {c.source && (
+              <>
+                <span>·</span>
+                <span className="badge amber">Origem: {SOURCES[c.source] ?? c.source}</span>
+              </>
+            )}
           </div>
         </div>
         <div className="row">

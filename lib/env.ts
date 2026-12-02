@@ -31,5 +31,7 @@ export const env = {
       });
   },
   get activationCode() { return (process.env.ACTIVATION_CODE || "").trim().toLowerCase(); },
+  // Leads do anúncio do Retiro: "1" = a IA responde. Vazio/0 = só salva no CRM (equipe atende).
+  get trafficAutoreply() { return process.env.TRAFFIC_AUTOREPLY === "1"; },
   get debounceMs() { return Number(process.env.DEBOUNCE_MS ?? 8000); },
 };

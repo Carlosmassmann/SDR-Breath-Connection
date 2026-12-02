@@ -6,6 +6,7 @@ alter table conversations add column if not exists email text;
 alter table conversations add column if not exists city text;
 alter table conversations add column if not exists interested_in text;   -- evento/formação de interesse
 alter table conversations add column if not exists updated_at timestamptz default now();
+alter table conversations add column if not exists source text;            -- origem (ex.: trafego_retiro)
 
 -- 2) EVENTOS E FORMAÇÕES
 create table if not exists offerings (

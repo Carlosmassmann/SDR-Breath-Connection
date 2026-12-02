@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { db, Conversation } from "@/lib/db";
 import { fmtDateTime, fmtPhone, INTERESTS, label, LEAD_STATUS, STAGES } from "@/lib/labels";
+import { RETIRO_AD_SOURCE, SOURCES } from "@/lib/traffic";
 
-type SP = { q?: string; stage?: string; status?: string };
+type SP = { q?: string; stage?: string; status?: string; source?: string };
 
 const statusColor: Record<string, string> = { ai: "green", human: "blue", optout: "red" };
 const stageColor: Record<string, string> = {
@@ -25,11 +26,13 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const counts: Record<string, number> = {};
   for (const c of all) counts[c.stage] = (counts[c.stage] ?? 0) + 1;
   const withHuman = all.filter((c) => c.status === "human").length;
+  const fromAds = all.filter((c) => c.source === RETIRO_AD_SOURCE).length;
 
   const q = (sp.q ?? "").trim().toLowerCase();
   const rows = all.filter((c) => {
     if (sp.stage && c.stage !== sp.stage) return false;
     if (sp.status && c.status !== sp.status) return false;
+    if (sp.source && c.source !== sp.source) return false;
     if (q) {
       const hay = [c.name, c.phone, c.email, c.city, c.interested_in, c.notes].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
@@ -57,16 +60,20 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       </div>
 
       <div className="stats">
-        <Link className={`stat ${!sp.stage && !sp.status ? "active" : ""}`} href={qs({ stage: undefined, status: undefined })}>
+        <Link className={`stat ${!sp.stage && !sp.status && !sp.source ? "active" : ""}`} href={qs({ stage: undefined, status: undefined, source: undefined })}>
           <b>{all.length}</b>
           <span>Total</span>
         </Link>
-        <Link className={`stat ${sp.status === "human" ? "active" : ""}`} href={qs({ status: "human", stage: undefined })}>
+        <Link className={`stat ${sp.source === RETIRO_AD_SOURCE ? "active" : ""}`} href={qs({ source: RETIRO_AD_SOURCE, stage: undefined, status: undefined })}>
+          <b>{fromAds}</b>
+          <span>Tráfego · Retiro</span>
+        </Link>
+        <Link className={`stat ${sp.status === "human" ? "active" : ""}`} href={qs({ status: "human", stage: undefined, source: undefined })}>
           <b>{withHuman}</b>
           <span>Aguardando humano</span>
         </Link>
         {Object.entries(STAGES).map(([k, v]) => (
-          <Link key={k} className={`stat ${sp.stage === k ? "active" : ""}`} href={qs({ stage: k, status: undefined })}>
+          <Link key={k} className={`stat ${sp.stage === k ? "active" : ""}`} href={qs({ stage: k, status: undefined, source: undefined })}>
             <b>{counts[k] ?? 0}</b>
             <span>{v}</span>
           </Link>
@@ -88,7 +95,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           ))}
         </select>
         <button className="btn" type="submit">Filtrar</button>
-        {(sp.q || sp.stage || sp.status) && <Link className="btn ghost" href="/painel/leads">Limpar</Link>}
+        {sp.source && <input type="hidden" name="source" value={sp.source} />}
+        {(sp.q || sp.stage || sp.status || sp.source) && <Link className="btn ghost" href="/painel/leads">Limpar</Link>}
       </form>
 
       <div className="card table-card">
@@ -111,6 +119,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <tr key={c.id}>
                   <td>
                     <Link href={`/painel/leads/${c.id}`}><b>{c.name || "Sem nome"}</b></Link>
+                    {c.source && <> <span className="badge amber">{SOURCES[c.source] ?? c.source}</span></>}
                     {c.city && <div className="muted small">{c.city}</div>}
                   </td>
                   <td>

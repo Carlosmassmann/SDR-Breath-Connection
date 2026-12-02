@@ -112,13 +112,19 @@ export async function runAgent(conv: Conversation): Promise<void> {
   const chunks: string[] = [];
 
   for (let i = 0; i < 4; i++) {
+    // O Haiku 5.5 "pensa" antes de responder e esse raciocínio conta no max_tokens.
+    // Com 1000 ele às vezes esgotava pensando e não escrevia nada. effort "low" é o indicado
+    // para chat (mais rápido e barato); max_tokens alto dá folga sem custo extra se não usar.
     const res = await anthropic.messages.create({
       model: env.model,
-      max_tokens: 1000,
+      max_tokens: 16000,
       system,
       tools: TOOLS,
       messages,
+      // SDK 0.40 ainda não tipa output_config; a API aceita o campo normalmente.
+      ...({ output_config: { effort: "low" } } as object),
     });
+    if (res.stop_reason === "max_tokens") console.warn("runAgent: resposta atingiu max_tokens", res.usage);
 
     for (const b of res.content) if (b.type === "text" && b.text.trim()) chunks.push(b.text);
 

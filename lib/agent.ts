@@ -153,7 +153,7 @@ export async function runAgent(conv: Conversation): Promise<void> {
   if (!messages.length) return;
 
   const anthropic = client();
-  const system = await systemBlocks();
+  const system = await systemBlocks(conv);
   // Junta o texto de todas as voltas: a IA às vezes começa a frase, chama uma ferramenta
   // e termina depois. Antes só a última volta era enviada e a frase saía cortada.
   const chunks: string[] = [];
@@ -172,6 +172,11 @@ export async function runAgent(conv: Conversation): Promise<void> {
       ...({ output_config: { effort: "low" } } as object),
     });
     if (res.stop_reason === "max_tokens") console.warn("runAgent: resposta atingiu max_tokens", res.usage);
+    const u = res.usage as Anthropic.Usage & { cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
+    console.log(
+      `usage conv=${conv.id.slice(0, 8)} volta=${i} in=${u.input_tokens} cache_w=${u.cache_creation_input_tokens ?? 0} ` +
+        `cache_r=${u.cache_read_input_tokens ?? 0} out=${u.output_tokens} stop=${res.stop_reason}`,
+    );
 
     for (const b of res.content) if (b.type === "text") addChunk(chunks, b.text);
 

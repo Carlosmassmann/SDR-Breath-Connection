@@ -1,6 +1,8 @@
 import { KNOWLEDGE } from "./knowledge";
 import { buildKnowledge } from "./catalog";
 import { env } from "./env";
+import type { Conversation } from "./db";
+import { RETIRO_AD_SOURCE } from "./traffic";
 
 const rules = (name: string) => `
 Você é a ${name}, atendente da Breath Connection no WhatsApp. Você atende leads (pessoas interessadas) e alunos/membros.
@@ -43,21 +45,23 @@ Você é a ${name}, atendente da Breath Connection no WhatsApp. Você atende lea
 - transfer_to_human: registre um resumo objetivo para a equipe. Depois da ferramenta, escreva uma mensagem curta avisando que alguém da equipe vai continuar a conversa (sem prometer horário exato).
 `.trim();
 
-let cache: { at: number; text: string } | null = null;
+const cache = new Map<string, { at: number; text: string }>();
 const TTL_MS = 60_000;
 
-/** Base de conhecimento montada do banco (acervo + agenda), com cache de 60s. */
-export async function knowledgeBlock(): Promise<string> {
-  if (cache && Date.now() - cache.at < TTL_MS) return cache.text;
+/** Base de conhecimento montada do banco (acervo + agenda), com cache de 60s por foco. */
+export async function knowledgeBlock(focusKind?: string): Promise<string> {
+  const key = focusKind ?? "";
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.text;
   let text: string;
   try {
-    const { tone, knowledge, offerings } = await buildKnowledge();
+    const { tone, knowledge, offerings } = await buildKnowledge(focusKind);
     const today = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
     text = [
       `Hoje é ${today}.`,
       tone && `# Tom de voz da Breath Connection\n${tone}`,
       `# Agenda atual (eventos, formações e retiros com inscrição)\n${offerings || "Nenhum evento ou formação disponível no momento. Se perguntarem, transfira para humano."}`,
-      `# Base de conhecimento\n${knowledge || KNOWLEDGE}`,
+      `# Base de conhecimento\n${knowledge || (focusKind ? "Use a agenda acima." : KNOWLEDGE)}`,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -65,19 +69,22 @@ export async function knowledgeBlock(): Promise<string> {
     console.error("knowledge load failed, usando base estática", e);
     text = `# Base de conhecimento\n${KNOWLEDGE}`;
   }
-  cache = { at: Date.now(), text };
+  cache.set(key, { at: Date.now(), text });
   return text;
 }
 
-export async function systemBlocks() {
+/** Leads do anúncio do Retiro só precisam do material do Retiro (e dos documentos gerais). */
+const focusFor = (conv?: Pick<Conversation, "source">) => (conv?.source === RETIRO_AD_SOURCE ? "retiro" : undefined);
+
+export async function systemBlocks(conv?: Pick<Conversation, "source">) {
   return [
     { type: "text" as const, text: rules(env.agentName) },
-    { type: "text" as const, text: await knowledgeBlock(), cache_control: { type: "ephemeral" as const } },
+    { type: "text" as const, text: await knowledgeBlock(focusFor(conv)), cache_control: { type: "ephemeral" as const } },
   ];
 }
 
 /** Para a página "o que a IA vê" do painel. */
 export async function fullPromptPreview() {
-  cache = null;
+  cache.clear();
   return `${rules(env.agentName)}\n\n${await knowledgeBlock()}`;
 }

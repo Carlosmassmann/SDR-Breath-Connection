@@ -141,10 +141,24 @@ export function offeringToText(o: Offering) {
   return lines.join("\n");
 }
 
-/** Monta a base de conhecimento dinâmica (acervo + ofertas). */
-export async function buildKnowledge(): Promise<{ tone: string; knowledge: string; offerings: string }> {
+/** Categorias que valem para qualquer conversa, mesmo com foco em uma oferta. */
+const GENERAL_CATEGORIES = new Set(["tom_de_voz", "marca", "faq", "regras", "objecoes"]);
+
+/**
+ * Monta a base de conhecimento dinâmica (acervo + ofertas).
+ * Com focusKind (ex.: "retiro"), só entram os documentos daquela oferta e os gerais: corta
+ * transcrições de outros produtos que só gastariam tokens nessa conversa.
+ */
+export async function buildKnowledge(focusKind?: string): Promise<{ tone: string; knowledge: string; offerings: string }> {
   const [docs, offers] = await Promise.all([listDocs(), listOfferings()]);
-  const active = docs.filter((d) => d.active && d.content.trim());
+  const kindOf = new Map(offers.map((o) => [o.id, o.kind as string]));
+  const active = docs.filter(
+    (d) =>
+      d.active &&
+      d.content.trim() &&
+      (!focusKind ||
+        (d.offering_id ? kindOf.get(d.offering_id) === focusKind : GENERAL_CATEGORIES.has(d.category))),
+  );
   const tone = active
     .filter((d) => d.category === "tom_de_voz")
     .map((d) => `## ${d.title}\n${d.content.trim()}`)

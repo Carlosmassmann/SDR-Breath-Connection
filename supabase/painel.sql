@@ -60,3 +60,13 @@ grant usage on schema public to service_role;
 grant select, insert, update, delete on table
   public.conversations, public.messages, public.offerings, public.knowledge_docs
   to service_role;
+
+
+-- Pausa geral da Sara (disjuntor de envios automáticos)
+create table if not exists app_settings (
+  key text primary key,
+  value jsonb not null default '{}'::jsonb,
+  updated_at timestamptz default now()
+);
+alter table app_settings enable row level security;
+grant all on table app_settings to service_role;

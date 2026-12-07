@@ -58,7 +58,14 @@ export async function upsertConversation(phone: string, name?: string | null) {
     .insert({ phone, name: name ?? null })
     .select("*")
     .single();
-  if (error) throw error;
+  if (error) {
+    // Duas mensagens do mesmo número novo chegaram juntas: a outra já criou a conversa.
+    if (error.code === "23505") {
+      const again = await findConversation(phone);
+      if (again) return again;
+    }
+    throw error;
+  }
   return data as unknown as Conversation;
 }
 

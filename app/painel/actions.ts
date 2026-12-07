@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAuth, SESSION_COOKIE } from "@/lib/auth";
 import { db, enableBot, setStatus } from "@/lib/db";
+import { pauseSara, resumeSara } from "@/lib/guard";
 import { DOC_CATEGORIES, MODALITIES, OFFERING_KINDS, OFFERING_STATUS } from "@/lib/catalog";
 
 const str = (f: FormData, k: string) => {
@@ -33,6 +34,20 @@ const oneOf = <T extends Record<string, string>>(obj: T, v: string | null, fallb
 export async function logout() {
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/login");
+}
+
+/* ---------------- Sara (pausa geral) ---------------- */
+
+export async function pauseSaraAction() {
+  await requireAuth();
+  await pauseSara("Pausada manualmente pelo painel");
+  revalidatePath("/painel", "layout");
+}
+
+export async function resumeSaraAction() {
+  await requireAuth();
+  await resumeSara();
+  revalidatePath("/painel", "layout");
 }
 
 /* ---------------- Leads ---------------- */

@@ -1,5 +1,6 @@
 import { env } from "./env";
 import {
+  Conversation,
   enableBot,
   findConversation,
   insertMessage,
@@ -11,6 +12,28 @@ import { runAgent } from "./agent";
 import { sendText, ZapiIncoming } from "./zapi";
 import { isRetiroAdMessage, mentionsRetiro, RETIRO_AD_SOURCE, tagRetiroAdLead } from "./traffic";
 import { sendRetiroWelcome } from "./welcome";
+import { canAutoSend } from "./guard";
+
+
+/** Roda a IA; se falhar, tenta de novo uma vez e, se falhar de novo, avisa a equipe (o lead não fica no vácuo sem ninguém saber). */
+async function runAgentSafe(conv: Conversation) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await runAgent(conv);
+      return;
+    } catch (e) {
+      console.error(`runAgent falhou (tentativa ${attempt})`, e);
+      if (attempt === 1) await sleep(3000);
+    }
+  }
+  if (env.handoffPhone) {
+    await sendText(
+      env.handoffPhone,
+      `⚠️ *A Sara não conseguiu responder*\nContato: ${conv.name ? `${conv.name} (${conv.phone})` : conv.phone}\nRespondam direto no WhatsApp.`,
+      1,
+    ).catch(() => {});
+  }
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,6 +53,9 @@ export async function handleHumanOutbound(p: ZapiIncoming) {
   const text = p.text?.message?.trim();
   if (!text) return;
   // Eco das nossas próprias respostas (o Omni DEFAULT não diferencia bot de humano).
+  // Espera um pouco: o eco pode chegar antes de terminarmos de gravar a mensagem enviada,
+  // e aí a conversa seria pausada como se um humano tivesse respondido.
+  await sleep(4000);
   const prior = await findConversation(p.phone);
   if (prior) {
     const last = await recentMessages(prior.id, 8);
@@ -107,12 +133,16 @@ export async function handleInbound(p: ZapiIncoming) {
         await sleep(env.debounceMs); // deixa a pessoa terminar de escrever
         const fresh = await upsertConversation(p.phone);
         if (fresh.status !== "ai") return;
+        // Outra entrega do mesmo webhook (ou a pessoa mandou a frase 2x) já respondeu: não duplica.
+        const after = await recentMessages(c.id, 5);
+        if (!isTester && after.some((m) => m.role !== "user")) return;
+        if (!(await canAutoSend(fresh))) return;
         if (await sendRetiroWelcome(fresh, p.phone, p.senderName ?? p.chatName)) {
           if (!fresh.bot_enabled) await enableBot(fresh.id);
           return;
         }
         // Sem retiro cadastrado: segue o fluxo normal (a IA responde).
-        await runAgent(fresh);
+        await runAgentSafe(fresh);
         return;
       }
     }
@@ -166,6 +196,7 @@ export async function handleInbound(p: ZapiIncoming) {
 
   // Áudio/mídia sem texto: pede texto em vez de adivinhar.
   if (!p.text?.message) {
+    if (!(await canAutoSend(conv))) return;
     await sendText(p.phone, "Recebi aqui! Consegue me contar por texto o que você precisa? Assim te ajudo mais rápido.", 2);
     await insertMessage(conv.id, "assistant", "Recebi aqui! Consegue me contar por texto o que você precisa? Assim te ajudo mais rápido.");
     return;
@@ -179,6 +210,7 @@ export async function handleInbound(p: ZapiIncoming) {
   // Rechecar status (humano pode ter assumido durante a espera).
   const fresh = await upsertConversation(p.phone);
   if (fresh.status !== "ai") return;
+  if (!(await canAutoSend(fresh))) return;
 
-  await runAgent(fresh);
+  await runAgentSafe(fresh);
 }

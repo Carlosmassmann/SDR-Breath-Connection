@@ -130,7 +130,8 @@ export async function sendText(phone: string, message: string, delayTyping = 2):
   }
 
   // Rota padrão do Omni: não tem "digitando..."; simulamos com uma pausa curta.
-  await sleep(Math.min(typing, 8) * 1000);
+  // Pausa curta (o processamento todo precisa caber nos 60 s da função na Vercel).
+  await sleep(Math.min(typing, 4) * 1000);
   const res = await fetch(`https://api.omni.z-api.io/v1/channels/${env.omniChannelId}/messages`, {
     method: "POST",
     headers: {

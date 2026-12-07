@@ -14,6 +14,14 @@ import { sendRetiroWelcome } from "./welcome";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Mensagens mais antigas que isso (ex.: reenviadas quando o WhatsApp reconecta) só são salvas, sem resposta. */
+const MAX_AGE_MS = 10 * 60_000;
+const isStale = (p: ZapiIncoming) => !!p.sentAt && Date.now() - p.sentAt > MAX_AGE_MS;
+
+const describe = (p: ZapiIncoming) =>
+  p.text?.message?.trim() ||
+  (p.audio ? "[o contato enviou um áudio]" : p.image ? "[o contato enviou uma imagem]" : p.document ? "[o contato enviou um documento]" : "");
+
 const OPT_OUT = /^\s*(parar|pare|sair|cancelar inscri[cç][aã]o|n[aã]o quero (mais )?receber)\s*[.!]*\s*$/i;
 
 /** Mensagem enviada pelo humano direto no celular do número conectado. */
@@ -26,6 +34,12 @@ export async function handleHumanOutbound(p: ZapiIncoming) {
   if (prior) {
     const last = await recentMessages(prior.id, 8);
     if (last.some((m) => m.role === "assistant" && (m.content === text || (p.messageId && m.zapi_message_id === p.messageId)))) return;
+  }
+
+  if (isStale(p)) {
+    // Histórico reenviado na reconexão: registra se a conversa existe, sem mudar o status.
+    if (prior) await insertMessage(prior.id, "human", text, p.messageId);
+    return;
   }
 
   const isIa = /^\/ia\s*$/i.test(text);
@@ -51,6 +65,7 @@ export async function handleHumanOutbound(p: ZapiIncoming) {
 /** Mensagem recebida de um lead/aluno. */
 export async function handleInbound(p: ZapiIncoming) {
   if (!p.phone || !p.messageId) return;
+  console.log(`inbound idade=${p.sentAt ? Math.round((Date.now() - p.sentAt) / 1000) + "s" : "?"}`);
 
   // Leads do anúncio do Retiro: sempre entram no CRM. Enquanto TRAFFIC_AUTOREPLY não estiver
   // ligado, a IA não responde: só salva as mensagens (números de teste seguem o fluxo normal).
@@ -58,6 +73,17 @@ export async function handleInbound(p: ZapiIncoming) {
   const known = await findConversation(p.phone);
   // Frase do anúncio a qualquer momento, ou primeiro contato que fala do retiro/réveillon.
   const adHit = isRetiroAdMessage(p.text?.message) || (!known && mentionsRetiro(p.text?.message));
+
+  // Mensagem antiga (reenvio de histórico quando o WhatsApp reconecta): só guarda no CRM, sem responder.
+  if (isStale(p)) {
+    if (!known && !adHit) return;
+    const c = known ?? (await upsertConversation(p.phone, p.senderName ?? p.chatName));
+    if (adHit) await tagRetiroAdLead(c);
+    const t = describe(p);
+    if (t) await insertMessage(c.id, "user", t, p.messageId);
+    console.log(`mensagem antiga ignorada (${Math.round((Date.now() - p.sentAt!) / 60000)} min)`);
+    return;
+  }
   if (adHit || known?.source === RETIRO_AD_SOURCE) {
     const c = known ?? (await upsertConversation(p.phone, p.senderName ?? p.chatName));
     if (adHit) await tagRetiroAdLead(c);

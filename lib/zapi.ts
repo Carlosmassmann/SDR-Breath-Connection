@@ -14,6 +14,15 @@ export type ZapiIncoming = {
   audio?: { audioUrl?: string };
   image?: { imageUrl?: string; caption?: string };
   document?: { documentUrl?: string };
+  /** Hora original da mensagem no WhatsApp (ms). Mensagens reenviadas após reconexão chegam com hora antiga. */
+  sentAt?: number;
+};
+
+/** Aceita segundos ou milissegundos. */
+const toMs = (v: unknown) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return n < 1e12 ? n * 1000 : n;
 };
 
 const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
@@ -42,6 +51,7 @@ export function normalizeWebhook(raw: any, idempotencyKey?: string | null): Zapi
       audio: raw.audio,
       image: raw.image,
       document: raw.document,
+      sentAt: toMs(raw.momment ?? raw.moment),
     };
   }
 
@@ -67,6 +77,7 @@ export function normalizeWebhook(raw: any, idempotencyKey?: string | null): Zapi
     fromApi: !!m.metadata?.from_api,
     senderName: m.sender?.name,
     chatName: other?.name,
+    sentAt: toMs(m.metadata?.moment ?? m.metadata?.momment),
   };
   const type = String(first?.type ?? "").toUpperCase();
   if (typeof first?.message === "string") out.text = { message: first.message };

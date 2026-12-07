@@ -244,12 +244,15 @@ export async function runAgent(conv: Conversation): Promise<void> {
     messages.push({ role: "user", content: results });
   }
 
-  const replyText = joinChunks(chunks);
+  // WhatsApp usa *negrito* (um asterisco) e não entende títulos markdown.
+  const replyText = joinChunks(chunks)
+    .replace(/\*\*(.+?)\*\*/g, "*$1*")
+    .replace(/^#{1,6}\s+/gm, "");
   if (!replyText) return;
 
-  // Quebra em até 3 mensagens para ficar natural no WhatsApp (o excedente vai junto da última).
+  // Quebra em até 2 mensagens para ficar natural no WhatsApp (o excedente vai junto da última).
   let parts = replyText.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-  if (parts.length > 3) parts = [...parts.slice(0, 2), parts.slice(2).join("\n\n")];
+  if (parts.length > 2) parts = [parts[0], parts.slice(1).join("\n\n")];
   for (const part of parts) {
     const delay = Math.min(10, Math.max(2, Math.round(part.length / 40)));
     const sentId = await sendText(conv.phone, part, delay);

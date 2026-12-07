@@ -135,6 +135,21 @@ function joinChunks(chunks: string[]) {
   return out.trim();
 }
 
+/**
+ * Mensagens do lead que ficaram sem resposta há muito tempo (ex.: dias sem WhatsApp conectado)
+ * não podem virar parte da pergunta atual: a IA respondia tudo de uma vez, fora de contexto.
+ * Mantém no final só as mensagens do lead dos últimos 30 min antes da mais recente.
+ */
+const TAIL_WINDOW_MS = 30 * 60_000;
+function dropStaleTail(history: StoredMessage[]): StoredMessage[] {
+  let start = history.length;
+  while (start > 0 && history[start - 1].role === "user") start--;
+  if (start === history.length) return history;
+  const latest = new Date(history[history.length - 1].created_at).getTime();
+  const tail = history.slice(start).filter((m) => latest - new Date(m.created_at).getTime() <= TAIL_WINDOW_MS);
+  return [...history.slice(0, start), ...tail];
+}
+
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Às vezes a IA escreve, chama uma ferramenta e reescreve o mesmo texto: evita mandar duas vezes. */
@@ -148,7 +163,7 @@ function addChunk(chunks: string[], text: string) {
 }
 
 export async function runAgent(conv: Conversation): Promise<void> {
-  const history = await recentMessages(conv.id, 30);
+  const history = dropStaleTail(await recentMessages(conv.id, 30));
   const messages = toAnthropicMessages(history);
   if (!messages.length) return;
 

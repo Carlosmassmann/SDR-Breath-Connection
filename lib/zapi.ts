@@ -81,7 +81,8 @@ export function normalizeWebhook(raw: any, idempotencyKey?: string | null): Zapi
   };
   const type = String(first?.type ?? "").toUpperCase();
   if (typeof first?.message === "string") out.text = { message: first.message };
-  else if (type.includes("AUDIO")) out.audio = { audioUrl: first?.url };
+  else if (type.includes("AUDIO") || type.includes("VOICE") || type.includes("PTT"))
+    out.audio = { audioUrl: first?.url ?? first?.media_url ?? first?.mediaUrl ?? m.attachments?.[0]?.url };
   else if (type.includes("IMAGE")) out.image = { imageUrl: first?.url, caption: first?.caption };
   else if (type.includes("DOC")) out.document = { documentUrl: first?.url };
   return out;

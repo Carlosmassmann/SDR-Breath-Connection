@@ -11,6 +11,7 @@ import {
 } from "./db";
 import { sendText } from "./zapi";
 import { canAutoSend } from "./guard";
+import { openQuestionTicket } from "./tickets";
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -86,10 +87,10 @@ const TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-const client = () => new Anthropic({ apiKey: env.anthropicKey });
+export const client = () => new Anthropic({ apiKey: env.anthropicKey });
 
 /** Converte o histórico em turnos alternados user/assistant (a API exige). */
-function toAnthropicMessages(history: StoredMessage[]): Anthropic.MessageParam[] {
+export function toAnthropicMessages(history: StoredMessage[]): Anthropic.MessageParam[] {
   const out: Anthropic.MessageParam[] = [];
   for (const m of history) {
     const role = m.role === "user" ? "user" : "assistant";
@@ -225,13 +226,7 @@ export async function runAgent(conv: Conversation): Promise<void> {
         } else if (block.name === "check_with_team") {
           const note = `Verificar: ${input.question}`;
           await updateConversation(conv.id, { notes: [conv.notes, note].filter(Boolean).join("\n") });
-          await notifyTeam(
-            env.handoffPhone,
-            conv,
-            "❓ *Dúvida para verificar*",
-            `Pergunta: ${input.question}\n${input.context}`,
-            "A Sara disse que vai verificar. Responda direto no chat dessa pessoa (a IA pausa quando vocês respondem; para devolver, envie /ia).",
-          );
+          await openQuestionTicket(conv, input.question, input.context);
           result = "Equipe avisada. Diga que vai verificar essa informação e já retorna, e continue ajudando no resto.";
         } else if (block.name === "send_to_finance") {
           await setStatus(conv.id, "human");
@@ -260,17 +255,21 @@ export async function runAgent(conv: Conversation): Promise<void> {
     messages.push({ role: "user", content: results });
   }
 
-  // WhatsApp usa *negrito* (um asterisco) e não entende títulos markdown.
-  const replyText = joinChunks(chunks)
-    .replace(/\*\*(.+?)\*\*/g, "*$1*")
-    .replace(/^#{1,6}\s+/gm, "");
+  const replyText = joinChunks(chunks);
   if (!replyText) return;
+  // Confere de novo logo antes de enviar (a Sara pode ter sido pausada enquanto a IA pensava).
+  if (!(await canAutoSend(conv))) return;
+  await deliverReply(conv, replyText);
+}
 
+/** Formata para o WhatsApp e envia em até 2 mensagens, registrando no histórico. */
+export async function deliverReply(conv: Pick<Conversation, "id" | "phone">, text: string) {
+  // WhatsApp usa *negrito* (um asterisco) e não entende títulos markdown.
+  const replyText = text.replace(/\*\*(.+?)\*\*/g, "*$1*").replace(/^#{1,6}\s+/gm, "").trim();
+  if (!replyText) return;
   // Quebra em até 2 mensagens para ficar natural no WhatsApp (o excedente vai junto da última).
   let parts = replyText.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   if (parts.length > 2) parts = [parts[0], parts.slice(1).join("\n\n")];
-  // Confere de novo logo antes de enviar (a Sara pode ter sido pausada enquanto a IA pensava).
-  if (!(await canAutoSend(conv))) return;
   for (const part of parts) {
     const delay = Math.min(10, Math.max(2, Math.round(part.length / 40)));
     const sentId = await sendText(conv.phone, part, delay);

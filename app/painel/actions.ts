@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { requireAuth, SESSION_COOKIE } from "@/lib/auth";
 import { db, enableBot, setStatus } from "@/lib/db";
 import { pauseSara, resumeSara } from "@/lib/guard";
+import { closeOpenTickets } from "@/lib/tickets";
 import { DOC_CATEGORIES, MODALITIES, OFFERING_KINDS, OFFERING_STATUS } from "@/lib/catalog";
 
 const str = (f: FormData, k: string) => {
@@ -74,7 +75,10 @@ export async function updateLead(id: string, f: FormData) {
 
 export async function setLeadStatus(id: string, status: "ai" | "human" | "optout") {
   await requireAuth();
-  if (status === "ai") await enableBot(id);
+  if (status === "ai") {
+    await enableBot(id);
+    await closeOpenTickets(id, "humano");
+  }
   else await setStatus(id, status);
   revalidatePath(`/painel/leads/${id}`);
 }

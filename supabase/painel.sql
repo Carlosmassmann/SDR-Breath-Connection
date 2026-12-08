@@ -70,3 +70,20 @@ create table if not exists app_settings (
 );
 alter table app_settings enable row level security;
 grant all on table app_settings to service_role;
+
+-- Chamados para o Juliano (dúvidas da Sara e atendimento humano detectado)
+create table if not exists tickets (
+  id bigint generated always as identity primary key,
+  conversation_id uuid not null references conversations(id) on delete cascade,
+  kind text not null check (kind in ('duvida','humano')),
+  status text not null default 'aberto' check (status in ('aberto','aguardando_aprovacao','fechado')),
+  question text,
+  answer text,
+  draft text,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create index if not exists tickets_open_idx on tickets (status) where status <> 'fechado';
+alter table tickets enable row level security;
+grant all on table tickets to service_role;
+grant usage, select on all sequences in schema public to service_role;

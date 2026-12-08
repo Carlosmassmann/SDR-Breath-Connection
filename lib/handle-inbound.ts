@@ -13,6 +13,8 @@ import { sendText, ZapiIncoming } from "./zapi";
 import { isRetiroAdMessage, mentionsRetiro, RETIRO_AD_SOURCE, tagRetiroAdLead } from "./traffic";
 import { sendRetiroWelcome } from "./welcome";
 import { canAutoSend } from "./guard";
+import { handleOperatorMessage, isOperator } from "./operator";
+import { openTakeoverTicket } from "./tickets";
 
 
 /** Roda a IA; se falhar, tenta de novo uma vez e, se falhar de novo, avisa a equipe (o lead não fica no vácuo sem ninguém saber). */
@@ -50,7 +52,11 @@ const OPT_OUT = /^\s*(parar|pare|sair|cancelar inscri[cç][aã]o|n[aã]o quero (
 /** Mensagem enviada pelo humano direto no celular do número conectado. */
 export async function handleHumanOutbound(p: ZapiIncoming) {
   if (!p.phone || p.isGroup) return;
-  const text = p.text?.message?.trim();
+  // Conversa com o Juliano (chamados que a própria Sara manda): não é atendimento de lead.
+  if (isOperator(p.phone)) return;
+  // Áudio/imagem mandados pela equipe também contam como atendimento humano.
+  // Documento não: o PDF das boas-vindas é enviado por nós e volta como eco.
+  const text = p.text?.message?.trim() || (p.audio ? "[áudio enviado pela equipe]" : p.image ? "[imagem enviada pela equipe]" : "");
   if (!text) return;
   // Eco das nossas próprias respostas (o Omni DEFAULT não diferencia bot de humano).
   // Espera um pouco: o eco pode chegar antes de terminarmos de gravar a mensagem enviada,
@@ -83,15 +89,25 @@ export async function handleHumanOutbound(p: ZapiIncoming) {
     await setStatus(conv.id, "human");
     return;
   }
-  // Humano respondeu: IA se retira da conversa.
+  // Humano respondeu: a Sara pausa na hora e pergunta ao Juliano se volta a atender.
   await insertMessage(conv.id, "human", text, p.messageId);
-  if (conv.status === "ai") await setStatus(conv.id, "human");
+  if (conv.status === "ai") {
+    await setStatus(conv.id, "human");
+    const what = p.audio ? "um *áudio*" : p.image ? "uma *imagem*" : `a mensagem "${text.slice(0, 120)}"`;
+    await openTakeoverTicket(conv, what).catch((e) => console.error("openTakeoverTicket", e));
+  }
 }
 
 /** Mensagem recebida de um lead/aluno. */
 export async function handleInbound(p: ZapiIncoming) {
   if (!p.phone || !p.messageId) return;
   console.log(`inbound idade=${p.sentAt ? Math.round((Date.now() - p.sentAt) / 1000) + "s" : "?"}`);
+
+  // Juliano falando com a Sara (respostas de dúvidas, aprovações, continuar/assumir).
+  if (isOperator(p.phone)) {
+    if (!isStale(p)) await handleOperatorMessage(p);
+    return;
+  }
 
   // Leads do anúncio do Retiro: sempre entram no CRM. Enquanto TRAFFIC_AUTOREPLY não estiver
   // ligado, a IA não responde: só salva as mensagens (números de teste seguem o fluxo normal).

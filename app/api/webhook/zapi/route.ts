@@ -28,6 +28,14 @@ export async function POST(req: NextRequest) {
 
   const payload = normalizeWebhook(json, idem);
   if (process.env.DEBUG_WEBHOOK === "1") console.log("webhook raw:", rawBody);
+  else {
+    // Formato do evento sem o texto (para diagnosticar grupos e tipos novos).
+    const m = (json as any)?.message;
+    const shape = m && typeof m === "object"
+      ? { ...m, contents: (m.contents ?? []).map((c: any) => ({ ...c, message: c?.message ? "[texto]" : undefined, caption: undefined })) }
+      : json;
+    console.log(`webhook ${payload ? "ok" : "ignorado"}:`, JSON.stringify(shape).slice(0, 1500));
+  }
   if (!payload) return NextResponse.json({ ok: true, ignored: true });
 
   // Responde rápido e processa depois.

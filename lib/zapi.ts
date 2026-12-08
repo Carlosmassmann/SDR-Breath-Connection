@@ -64,6 +64,13 @@ export function normalizeWebhook(raw: any, idempotencyKey?: string | null): Zapi
   const ext = Array.isArray(m.contents) ? m.contents[0]?.external_information : undefined;
   if (ext?.is_status_reply) return null;
 
+  // GRUPOS: qualquer sinal de grupo/canal/lista em qualquer campo (menos o texto) -> ignora.
+  // No Omni, mensagem de grupo chega com o sender = participante, então só checar o
+  // identifier do remetente não basta.
+  const meta = JSON.stringify({ ...raw, message: { ...m, contents: (m.contents ?? []).map((c: any) => ({ ...c, message: undefined, caption: undefined })) } });
+  if (/@g\.us|@newsletter|@broadcast|"is_?group"\s*:\s*true|"isGroup"\s*:\s*true|"(chat_?type|type|kind)"\s*:\s*"group"|"group_?(id|jid|name)"\s*:\s*"[^"]/i.test(meta))
+    return null;
+
   const fromMe = !!(m.metadata?.from_me ?? m.metadata?.fromMe ?? ext?.from_me);
   const other = fromMe ? m.recipient : m.sender;
   const phone = digits(other?.identifier);

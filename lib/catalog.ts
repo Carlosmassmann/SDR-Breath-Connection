@@ -152,10 +152,13 @@ const GENERAL_CATEGORIES = new Set(["tom_de_voz", "marca", "faq", "regras", "obj
 export async function buildKnowledge(focusKind?: string): Promise<{ tone: string; knowledge: string; offerings: string }> {
   const [docs, offers] = await Promise.all([listDocs(), listOfferings()]);
   const kindOf = new Map(offers.map((o) => [o.id, o.kind as string]));
+  // Documento ligado a uma oferta em rascunho/encerrada some junto com ela.
+  const visibleIds = new Set(visibleOfferings(offers).map((o) => o.id));
   const active = docs.filter(
     (d) =>
       d.active &&
       d.content.trim() &&
+      (!d.offering_id || visibleIds.has(d.offering_id)) &&
       (!focusKind ||
         (d.offering_id ? kindOf.get(d.offering_id) === focusKind : GENERAL_CATEGORIES.has(d.category))),
   );

@@ -102,6 +102,7 @@ export async function handleOperatorMessage(p: ZapiIncoming) {
   }
 
   let text = p.text?.message?.trim() ?? "";
+  let heard = "";
   if (!text && p.audio) {
     const tr = await transcribeAudio(p.audio.audioUrl);
     if (!tr) {
@@ -113,6 +114,7 @@ export async function handleOperatorMessage(p: ZapiIncoming) {
       return;
     }
     text = tr;
+    heard = tr;
   }
   if (!text) return;
 
@@ -220,7 +222,8 @@ export async function handleOperatorMessage(p: ZapiIncoming) {
   await updateTicket(t.id, { status: "aguardando_aprovacao", answer, draft });
   const many = all.filter((x) => x.status === "aguardando_aprovacao" && x.id !== t.id).length > 0;
   await sendToOperator(
-    `✍️ *Resposta para ${leadLabel(conv)}* (#${t.id})\n\n${draft}\n\n` +
+    (heard ? `🎙️ Entendi do seu áudio: "${heard}"\n\n` : "") +
+      `✍️ *Resposta para ${leadLabel(conv)}* (#${t.id})\n\n${draft}\n\n` +
       `Responda *ok${many ? ` #${t.id}` : ""}* para enviar, ou mande a correção (texto ou áudio).`,
   );
 }

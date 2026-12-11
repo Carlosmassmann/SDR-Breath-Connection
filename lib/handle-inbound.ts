@@ -10,8 +10,8 @@ import {
 } from "./db";
 import { runAgent } from "./agent";
 import { sendText, ZapiIncoming } from "./zapi";
-import { isRetiroAdMessage, mentionsRetiro, RETIRO_AD_SOURCE, tagRetiroAdLead } from "./traffic";
-import { sendRetiroWelcome } from "./welcome";
+import { campaignBySource, campaignOffering, detectCampaign, tagAdLead } from "./traffic";
+import { sendCampaignWelcome } from "./welcome";
 import { canAutoSend } from "./guard";
 import { handleOperatorMessage, isOperator } from "./operator";
 import { openTakeoverTicket } from "./tickets";
@@ -109,38 +109,47 @@ export async function handleInbound(p: ZapiIncoming) {
     return;
   }
 
-  // Leads do anúncio do Retiro: sempre entram no CRM. Enquanto TRAFFIC_AUTOREPLY não estiver
-  // ligado, a IA não responde: só salva as mensagens (números de teste seguem o fluxo normal).
+  // Leads de campanhas de tráfego (Retiro, Buteyko...): sempre entram no CRM. A IA só responde
+  // se TRAFFIC_AUTOREPLY estiver ligado E a oferta da campanha estiver ativa na agenda
+  // (não rascunho/encerrada). Números de teste enxergam ofertas em rascunho, para testar.
   const isTester = env.testPhones.includes(p.phone.replace(/\D/g, ""));
   const known = await findConversation(p.phone);
-  // Frase do anúncio a qualquer momento, ou primeiro contato que fala do retiro/réveillon.
-  const adHit = isRetiroAdMessage(p.text?.message) || (!known && mentionsRetiro(p.text?.message));
+  // Frase do anúncio a qualquer momento, ou primeiro contato que cita o produto.
+  const hit = detectCampaign(p.text?.message, !known);
+  const campaign = hit ?? campaignBySource(known?.source);
 
   // Mensagem antiga (reenvio de histórico quando o WhatsApp reconecta): só guarda no CRM, sem responder.
   if (isStale(p)) {
-    if (!known && !adHit) return;
+    if (!known && !hit) return;
     const c = known ?? (await upsertConversation(p.phone, p.senderName ?? p.chatName));
-    if (adHit) await tagRetiroAdLead(c);
+    if (hit) await tagAdLead(c, hit);
     const t = describe(p);
     if (t) await insertMessage(c.id, "user", t, p.messageId);
     console.log(`mensagem antiga ignorada (${Math.round((Date.now() - p.sentAt!) / 60000)} min)`);
     return;
   }
-  if (adHit || known?.source === RETIRO_AD_SOURCE) {
+  if (campaign) {
     const c = known ?? (await upsertConversation(p.phone, p.senderName ?? p.chatName));
-    if (adHit) await tagRetiroAdLead(c);
-    if (!env.trafficAutoreply && !isTester) {
-      const t =
-        p.text?.message?.trim() ||
-        (p.audio ? "[o contato enviou um áudio]" : p.image ? "[o contato enviou uma imagem]" : p.document ? "[o contato enviou um documento]" : "");
+    if (hit) await tagAdLead(c, hit);
+    const saveOnly = async () => {
+      const t = describe(p);
       if (t) await insertMessage(c.id, "user", t, p.messageId);
+    };
+    const offering = await campaignOffering(campaign, isTester);
+    // Oferta da campanha em rascunho/encerrada: ninguém recebe resposta automática sobre ela.
+    if (!offering && !isTester && (hit || !c.bot_enabled)) {
+      await saveOnly();
       return;
     }
-    if (env.trafficAutoreply && adHit && !c.bot_enabled) await enableBot(c.id);
+    if (!env.trafficAutoreply && !isTester) {
+      await saveOnly();
+      return;
+    }
+    if (env.trafficAutoreply && hit && !c.bot_enabled) await enableBot(c.id);
 
     // Boas-vindas do anúncio (texto + PDF) no primeiro contato. Números de teste recebem
     // sempre que mandarem a frase, para poder testar.
-    if (adHit) {
+    if (hit) {
       const history = await recentMessages(c.id, 5);
       const firstContact = !history.some((m) => m.role !== "user");
       if (firstContact || isTester) {
@@ -153,20 +162,20 @@ export async function handleInbound(p: ZapiIncoming) {
         const after = await recentMessages(c.id, 5);
         if (!isTester && after.some((m) => m.role !== "user")) return;
         if (!(await canAutoSend(fresh))) return;
-        if (await sendRetiroWelcome(fresh, p.phone, p.senderName ?? p.chatName)) {
+        if (offering) {
+          await sendCampaignWelcome(fresh, p.phone, offering, p.senderName ?? p.chatName);
           if (!fresh.bot_enabled) await enableBot(fresh.id);
           return;
         }
-        // Sem retiro cadastrado: segue o fluxo normal (a IA responde).
+        // Número de teste sem oferta cadastrada: segue o fluxo normal (a IA responde).
         await runAgentSafe(fresh);
         return;
       }
     }
     // Lead do anúncio capturado antes da ativação (sem bot_enabled): segue com a equipe.
     // Só salva a mensagem; a IA atende apenas quem chegar pelo anúncio depois de ativar.
-    if (env.trafficAutoreply && !adHit && !c.bot_enabled && !isTester) {
-      const t = p.text?.message?.trim();
-      if (t) await insertMessage(c.id, "user", t, p.messageId);
+    if (env.trafficAutoreply && !hit && !c.bot_enabled && !isTester) {
+      await saveOnly();
       return;
     }
   }

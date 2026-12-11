@@ -1,12 +1,58 @@
 import { db, Conversation } from "./db";
-import { listOfferings } from "./catalog";
+import { listOfferings, Offering, visibleOfferings } from "./catalog";
 
-/** Origem gravada em conversations.source para quem veio do anúncio do Retiro. */
-export const RETIRO_AD_SOURCE = "trafego_retiro";
-
-export const SOURCES: Record<string, string> = {
-  [RETIRO_AD_SOURCE]: "Tráfego · Retiro",
+/**
+ * Campanhas de tráfego pago. Cada anúncio tem uma mensagem pronta; o lead é marcado com
+ * `source` e, se a oferta da campanha estiver ATIVA na agenda (não rascunho/encerrada),
+ * recebe as boas-vindas (texto + PDF) e a IA atende. Com a oferta em rascunho, o lead
+ * só entra no CRM, sem nenhuma resposta.
+ */
+export type Campaign = {
+  source: string;
+  label: string;
+  /** Valor de conversations.interest */
+  interest: string;
+  /** Tipo de oferta usado para focar a base de conhecimento da IA */
+  kind: string;
+  /** Qual oferta da agenda é a desta campanha */
+  matches: (o: Offering) => boolean;
+  /** Mensagens prontas do anúncio (normalizadas: sem acento/pontuação, minúsculas) */
+  phrases: string[];
+  /** Primeiro contato que cita claramente o produto */
+  mention: RegExp;
 };
+
+export const RETIRO_AD_SOURCE = "trafego_retiro";
+export const BUTEYKO_AD_SOURCE = "trafego_buteyko";
+
+export const CAMPAIGNS: Campaign[] = [
+  {
+    source: BUTEYKO_AD_SOURCE,
+    label: "Tráfego · Buteyko",
+    interest: "formacao",
+    kind: "formacao",
+    matches: (o) => /buteyko/i.test(o.title),
+    phrases: [
+      "saber mais sobre a formacao do metodo buteyko", // "Olá, gostaria de saber mais sobre a formação do Método Buteyko."
+      "formacao do metodo buteyko",
+    ],
+    mention: /\bbuteyko\b/,
+  },
+  {
+    source: RETIRO_AD_SOURCE,
+    label: "Tráfego · Retiro",
+    interest: "retiro",
+    kind: "retiro",
+    matches: (o) => o.kind === "retiro",
+    phrases: [
+      "gostaria de mais informacoes sobre o retiro", // "Olá! Gostaria de mais informações sobre o Retiro!"
+      "posso ter mais informacoes sobre isso", // "Olá! Posso ter mais informações sobre isso?" (padrão do Meta)
+    ],
+    mention: /\b(retiro|reveillon)\b/,
+  },
+];
+
+export const SOURCES: Record<string, string> = Object.fromEntries(CAMPAIGNS.map((c) => [c.source, c.label]));
 
 const norm = (s: string) =>
   s
@@ -17,36 +63,40 @@ const norm = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** Mensagens prontas dos anúncios do Retiro (já normalizadas: sem acento/pontuação, minúsculas). */
-const RETIRO_AD_PHRASES = [
-  "gostaria de mais informacoes sobre o retiro", // "Olá! Gostaria de mais informações sobre o Retiro!"
-  "posso ter mais informacoes sobre isso", // "Olá! Posso ter mais informações sobre isso?" (padrão do Meta)
-];
-
-/** Mensagem pronta do anúncio. Tolera acento, pontuação e maiúsculas, e pequenas variações no começo. */
-export function isRetiroAdMessage(text: string | undefined | null) {
-  if (!text) return false;
+/**
+ * Campanha da mensagem: frase do anúncio a qualquer momento, ou (só no primeiro contato)
+ * menção clara ao produto. Tolera acento, pontuação, maiúsculas e variações no começo.
+ */
+export function detectCampaign(text: string | undefined | null, firstContact: boolean): Campaign | null {
+  if (!text) return null;
   const t = norm(text);
-  return RETIRO_AD_PHRASES.some((p) => t.includes(p));
+  return (
+    CAMPAIGNS.find((c) => c.phrases.some((p) => t.includes(p))) ??
+    (firstContact ? CAMPAIGNS.find((c) => c.mention.test(t)) ?? null : null)
+  );
 }
 
-/** Primeiro contato que fala claramente do Retiro (ex.: "Informações sobre o retiro de Réveillon"). */
-export function mentionsRetiro(text: string | undefined | null) {
-  if (!text) return false;
-  const t = norm(text);
-  return /\bretiro\b/.test(t) || /\breveillon\b/.test(t);
+export function campaignBySource(source: string | null | undefined) {
+  return CAMPAIGNS.find((c) => c.source === source) ?? null;
 }
 
-/** Marca o lead como vindo do tráfego do Retiro, sem sobrescrever o que já foi preenchido. */
-export async function tagRetiroAdLead(conv: Conversation) {
-  const patch: Record<string, string> = { source: RETIRO_AD_SOURCE };
-  if (!conv.interest) patch.interest = "retiro";
+/**
+ * Oferta ativa da campanha. `preview` (números de teste) enxerga também a oferta em
+ * rascunho, para testar antes de liberar para os leads.
+ */
+export async function campaignOffering(c: Campaign, preview = false): Promise<Offering | null> {
+  const all = await listOfferings().catch(() => [] as Offering[]);
+  return visibleOfferings(all, preview).find(c.matches) ?? null;
+}
+
+/** Marca o lead como vindo da campanha, sem sobrescrever o que já foi preenchido. */
+export async function tagAdLead(conv: Conversation, c: Campaign) {
+  const patch: Record<string, string> = { source: c.source };
+  if (!conv.interest) patch.interest = c.interest;
   if (!conv.interested_in) {
-    const retiro = (await listOfferings().catch(() => [])).find(
-      (o) => o.kind === "retiro" && o.status !== "encerrado" && o.status !== "rascunho",
-    );
-    if (retiro) patch.interested_in = retiro.title;
+    const o = (await listOfferings().catch(() => [] as Offering[])).find(c.matches);
+    if (o) patch.interested_in = o.title;
   }
   const { error } = await db().from("conversations").update(patch).eq("id", conv.id);
-  if (error) console.error("tagRetiroAdLead", error.message);
+  if (error) console.error("tagAdLead", error.message);
 }

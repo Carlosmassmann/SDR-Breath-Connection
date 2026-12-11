@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db, Conversation } from "@/lib/db";
 import { fmtDateTime, fmtPhone, INTERESTS, label, LEAD_STATUS, STAGES } from "@/lib/labels";
-import { RETIRO_AD_SOURCE, SOURCES } from "@/lib/traffic";
+import { CAMPAIGNS, SOURCES } from "@/lib/traffic";
 
 type SP = { q?: string; stage?: string; status?: string; source?: string };
 
@@ -26,7 +26,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const counts: Record<string, number> = {};
   for (const c of all) counts[c.stage] = (counts[c.stage] ?? 0) + 1;
   const withHuman = all.filter((c) => c.status === "human").length;
-  const fromAds = all.filter((c) => c.source === RETIRO_AD_SOURCE).length;
 
   const q = (sp.q ?? "").trim().toLowerCase();
   const rows = all.filter((c) => {
@@ -64,10 +63,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <b>{all.length}</b>
           <span>Total</span>
         </Link>
-        <Link className={`stat ${sp.source === RETIRO_AD_SOURCE ? "active" : ""}`} href={qs({ source: RETIRO_AD_SOURCE, stage: undefined, status: undefined })}>
-          <b>{fromAds}</b>
-          <span>Tráfego · Retiro</span>
-        </Link>
+        {CAMPAIGNS.map((cp) => (
+          <Link key={cp.source} className={`stat ${sp.source === cp.source ? "active" : ""}`} href={qs({ source: cp.source, stage: undefined, status: undefined })}>
+            <b>{all.filter((c) => c.source === cp.source).length}</b>
+            <span>{cp.label}</span>
+          </Link>
+        ))}
         <Link className={`stat ${sp.status === "human" ? "active" : ""}`} href={qs({ status: "human", stage: undefined, source: undefined })}>
           <b>{withHuman}</b>
           <span>Aguardando humano</span>

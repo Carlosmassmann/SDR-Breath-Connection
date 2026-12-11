@@ -1,6 +1,6 @@
 import { Conversation, insertMessage } from "./db";
 import { env } from "./env";
-import { listOfferings, Offering } from "./catalog";
+import { Offering } from "./catalog";
 import { sendDocument, sendText } from "./zapi";
 
 /**
@@ -11,10 +11,12 @@ import { sendDocument, sendText } from "./zapi";
 export const DEFAULT_WELCOME = `{saudacao}{nome}! 🌿
 
 Tudo bem? Aqui é a {atendente}, da Breath Connection.
-Vou te encaminhar as informações sobre o retiro e qualquer dúvida estou aqui 🫁
+Vou te encaminhar as informações sobre {sobre} e qualquer dúvida estou aqui 🫁
 {vagas}`;
 
-export const WELCOME_VARS = "{saudacao} {nome} {atendente} {vagas} {vagas_restantes} {vagas_preenchidas} {total_vagas} {evento}";
+export const WELCOME_VARS = "{saudacao} {nome} {atendente} {sobre} {vagas} {vagas_restantes} {vagas_preenchidas} {total_vagas} {evento}";
+
+const ABOUT: Record<string, string> = { retiro: "o retiro", formacao: "a formação", curso: "o curso", evento: "o evento" };
 
 function greeting() {
   const h = Number(
@@ -49,6 +51,7 @@ export function renderWelcome(o: Offering, name: string): string[] {
     vagas_preenchidas: filled != null ? String(filled) : "",
     total_vagas: total != null ? String(total) : "",
     evento: o.title,
+    sobre: ABOUT[o.kind] ?? o.title,
   };
   const tpl = o.welcome_message?.trim() || DEFAULT_WELCOME;
   const text = tpl.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
@@ -58,16 +61,8 @@ export function renderWelcome(o: Offering, name: string): string[] {
     .filter(Boolean);
 }
 
-/** O Retiro em destaque na agenda (o primeiro aberto/em breve/esgotado do tipo retiro). */
-export async function currentRetiro() {
-  const all = await listOfferings().catch(() => [] as Offering[]);
-  return all.find((o) => o.kind === "retiro" && ["aberto", "em_breve", "esgotado"].includes(o.status)) ?? null;
-}
-
-/** Envia as boas-vindas do anúncio (texto + PDF) e registra no histórico. Retorna false se não há retiro. */
-export async function sendRetiroWelcome(conv: Conversation, phone: string, senderName?: string | null) {
-  const o = await currentRetiro();
-  if (!o) return false;
+/** Envia as boas-vindas do anúncio (texto + PDF) da oferta e registra no histórico. */
+export async function sendCampaignWelcome(conv: Conversation, phone: string, o: Offering, senderName?: string | null) {
   const parts = renderWelcome(o, firstName(senderName ?? conv.name));
   for (const part of parts) {
     const delay = Math.min(6, Math.max(2, Math.round(part.length / 40)));
@@ -83,5 +78,4 @@ export async function sendRetiroWelcome(conv: Conversation, phone: string, sende
       console.error("welcome pdf", e);
     }
   }
-  return true;
 }

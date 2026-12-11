@@ -110,11 +110,14 @@ function todayISO() {
   return new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 }
 
-/** Ofertas visíveis para a IA: sem rascunho/encerrado e sem data já passada. */
-export function visibleOfferings(all: Offering[]) {
+/**
+ * Ofertas visíveis para a IA: sem rascunho/encerrado e sem data já passada.
+ * `preview` (só números de teste) mostra também as em rascunho.
+ */
+export function visibleOfferings(all: Offering[], preview = false) {
   const today = todayISO();
   return all.filter((o) => {
-    if (o.status === "rascunho" || o.status === "encerrado") return false;
+    if ((o.status === "rascunho" && !preview) || o.status === "encerrado") return false;
     const last = o.end_date ?? o.start_date;
     return !last || last >= today;
   });
@@ -129,7 +132,13 @@ export function offeringToText(o: Offering) {
   } else lines.push("- Data: a definir (não informe data)");
   if (o.schedule) lines.push(`- Horários/programação: ${o.schedule}`);
   if (o.location || o.city) lines.push(`- Local: ${[o.location, o.city].filter(Boolean).join(", ")}`);
-  lines.push(o.price != null ? `- Valor: ${brl(Number(o.price))}` : "- Valor: não cadastrado (não informe valor; transfira para humano)");
+  lines.push(
+    o.price != null
+      ? `- Valor: ${brl(Number(o.price))}`
+      : o.price_notes?.trim()
+        ? "- Valor: veja as condições abaixo (use exatamente esses valores)"
+        : "- Valor: não cadastrado (não informe valor; transfira para humano)",
+  );
   if (o.price_notes) lines.push(`- Condições/inclusos: ${o.price_notes}`);
   if (o.status === "esgotado") lines.push("- Vagas: ESGOTADO. Não ofereça inscrição; ofereça lista de espera transferindo para humano.");
   else if (o.spots_left != null) {
@@ -149,11 +158,11 @@ const GENERAL_CATEGORIES = new Set(["tom_de_voz", "marca", "faq", "regras", "obj
  * Com focusKind (ex.: "retiro"), só entram os documentos daquela oferta e os gerais: corta
  * transcrições de outros produtos que só gastariam tokens nessa conversa.
  */
-export async function buildKnowledge(focusKind?: string): Promise<{ tone: string; knowledge: string; offerings: string }> {
+export async function buildKnowledge(focusKind?: string, preview = false): Promise<{ tone: string; knowledge: string; offerings: string }> {
   const [docs, offers] = await Promise.all([listDocs(), listOfferings()]);
   const kindOf = new Map(offers.map((o) => [o.id, o.kind as string]));
   // Documento ligado a uma oferta em rascunho/encerrada some junto com ela.
-  const visibleIds = new Set(visibleOfferings(offers).map((o) => o.id));
+  const visibleIds = new Set(visibleOfferings(offers, preview).map((o) => o.id));
   const active = docs.filter(
     (d) =>
       d.active &&
@@ -174,6 +183,6 @@ export async function buildKnowledge(focusKind?: string): Promise<{ tone: string
       return `## [${DOC_CATEGORIES[d.category]}] ${d.title}${rel}\n${d.content.trim()}`;
     })
     .join("\n\n");
-  const offerings = visibleOfferings(offers).map(offeringToText).join("\n\n");
+  const offerings = visibleOfferings(offers, preview).map(offeringToText).join("\n\n");
   return { tone, knowledge, offerings };
 }

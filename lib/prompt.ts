@@ -2,7 +2,7 @@ import { KNOWLEDGE } from "./knowledge";
 import { buildKnowledge } from "./catalog";
 import { env } from "./env";
 import type { Conversation } from "./db";
-import { RETIRO_AD_SOURCE } from "./traffic";
+import { campaignBySource } from "./traffic";
 
 const rules = (name: string) => `
 Você é a ${name}, atendente da Breath Connection no WhatsApp. Você atende leads (pessoas interessadas) e alunos/membros.
@@ -55,13 +55,13 @@ const cache = new Map<string, { at: number; text: string }>();
 const TTL_MS = 60_000;
 
 /** Base de conhecimento montada do banco (acervo + agenda), com cache de 60s por foco. */
-export async function knowledgeBlock(focusKind?: string): Promise<string> {
-  const key = focusKind ?? "";
+export async function knowledgeBlock(focusKind?: string, preview = false): Promise<string> {
+  const key = `${focusKind ?? ""}|${preview ? "preview" : ""}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.text;
   let text: string;
   try {
-    const { tone, knowledge, offerings } = await buildKnowledge(focusKind);
+    const { tone, knowledge, offerings } = await buildKnowledge(focusKind, preview);
     const today = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
     text = [
       `Hoje é ${today}.`,
@@ -79,13 +79,20 @@ export async function knowledgeBlock(focusKind?: string): Promise<string> {
   return text;
 }
 
-/** Leads do anúncio do Retiro só precisam do material do Retiro (e dos documentos gerais). */
-const focusFor = (conv?: Pick<Conversation, "source">) => (conv?.source === RETIRO_AD_SOURCE ? "retiro" : undefined);
+/** Leads de uma campanha (ex.: Retiro, Buteyko) só precisam do material daquela oferta (e dos gerais). */
+const focusFor = (conv?: Pick<Conversation, "source">) => campaignBySource(conv?.source)?.kind;
 
-export async function systemBlocks(conv?: Pick<Conversation, "source">) {
+/** Números de teste enxergam ofertas em rascunho, para testar antes de liberar. */
+const isPreview = (conv?: Pick<Conversation, "phone">) => !!conv?.phone && env.testPhones.includes(conv.phone.replace(/\D/g, ""));
+
+export async function systemBlocks(conv?: Pick<Conversation, "source" | "phone">) {
   return [
     { type: "text" as const, text: rules(env.agentName) },
-    { type: "text" as const, text: await knowledgeBlock(focusFor(conv)), cache_control: { type: "ephemeral" as const } },
+    {
+      type: "text" as const,
+      text: await knowledgeBlock(focusFor(conv), isPreview(conv)),
+      cache_control: { type: "ephemeral" as const },
+    },
   ];
 }
 

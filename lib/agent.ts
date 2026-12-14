@@ -164,10 +164,13 @@ function addChunk(chunks: string[], text: string) {
   chunks.push(text);
 }
 
-export async function runAgent(conv: Conversation): Promise<void> {
+/** `state.sent` vira true assim que a primeira parte da resposta sai (para não repetir em nova tentativa). */
+export async function runAgent(conv: Conversation, state: { sent: boolean } = { sent: false }): Promise<void> {
   const history = dropStaleTail(await recentMessages(conv.id, 30));
   const messages = toAnthropicMessages(history);
   if (!messages.length) return;
+  // A última mensagem já é da Sara: não há nada novo para responder.
+  if (messages[messages.length - 1].role === "assistant") return;
 
   const anthropic = client();
   const system = await systemBlocks(conv);
@@ -259,11 +262,11 @@ export async function runAgent(conv: Conversation): Promise<void> {
   if (!replyText) return;
   // Confere de novo logo antes de enviar (a Sara pode ter sido pausada enquanto a IA pensava).
   if (!(await canAutoSend(conv))) return;
-  await deliverReply(conv, replyText);
+  await deliverReply(conv, replyText, state);
 }
 
 /** Formata para o WhatsApp e envia em até 2 mensagens, registrando no histórico. */
-export async function deliverReply(conv: Pick<Conversation, "id" | "phone">, text: string) {
+export async function deliverReply(conv: Pick<Conversation, "id" | "phone">, text: string, state?: { sent: boolean }) {
   // WhatsApp usa *negrito* (um asterisco) e não entende títulos markdown.
   const replyText = text.replace(/\*\*(.+?)\*\*/g, "*$1*").replace(/^#{1,6}\s+/gm, "").trim();
   if (!replyText) return;
@@ -273,6 +276,7 @@ export async function deliverReply(conv: Pick<Conversation, "id" | "phone">, tex
   for (const part of parts) {
     const delay = Math.min(10, Math.max(2, Math.round(part.length / 40)));
     const sentId = await sendText(conv.phone, part, delay);
+    if (state) state.sent = true;
     await insertMessage(conv.id, "assistant", part, sentId);
   }
 }

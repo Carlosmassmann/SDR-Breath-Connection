@@ -19,12 +19,15 @@ import { openTakeoverTicket } from "./tickets";
 
 /** Roda a IA; se falhar, tenta de novo uma vez e, se falhar de novo, avisa a equipe (o lead não fica no vácuo sem ninguém saber). */
 async function runAgentSafe(conv: Conversation) {
+  const state = { sent: false };
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      await runAgent(conv);
+      await runAgent(conv, state);
       return;
     } catch (e) {
       console.error(`runAgent falhou (tentativa ${attempt})`, e);
+      // A resposta já chegou ao lead (falhou só depois, ex.: ao gravar): não repete nem alarma.
+      if (state.sent) return;
       if (attempt === 1) await sleep(3000);
     }
   }

@@ -59,7 +59,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: "check_with_team",
     description:
-      "Avisa a equipe de uma pergunta que você não sabe responder (informação fora da base, marcada [PREENCHER]/[CONFIRMAR], ou caso específico). NÃO pausa a conversa: depois, diga ao cliente que vai verificar essa informação e já retorna, e siga ajudando no que souber.",
+      "Avisa a equipe de uma pergunta que o cliente FEZ e você não sabe responder. Não use para avisos ou comentários do cliente (ex.: 'vamos de carro'), nem repita para uma dúvida que você já disse que ia verificar. (Informação fora da base, marcada [PREENCHER]/[CONFIRMAR], ou caso específico). NÃO pausa a conversa: depois, diga ao cliente que vai verificar essa informação e já retorna, e siga ajudando no que souber.",
     input_schema: {
       type: "object",
       properties: {
